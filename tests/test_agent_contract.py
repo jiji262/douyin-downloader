@@ -116,6 +116,7 @@ def test_inspect_unsupported_url_exits_2(sandbox, url, url_type):
     code, result, _ = sandbox.run("inspect", url)
     assert code == 2
     assert result["error"]["code"] == "UNSUPPORTED"
+    assert "action" not in result["error"]
     assert result["data"]["url_type"] == url_type
     assert result["data"]["capability"] == "unsupported"
 

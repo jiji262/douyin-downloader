@@ -256,6 +256,31 @@ async def test_story_detail_failure_uses_the_story_reason(tmp_path, monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_rejected_signature_uses_the_signature_reason(tmp_path, monkeypatch):
+    """签名被抖音拒了：重试、重新登录都没用，原因里不能再叫用户去重新登录。"""
+    downloader, api_client = _build_downloader(tmp_path)
+
+    async def _fake_should_download(self, _aweme_id):
+        return True
+
+    async def _fake_get_video_detail(aweme_id: str):
+        api_client._signature_rejected_details.add(aweme_id)
+        return None
+
+    downloader._should_download = _fake_should_download.__get__(downloader, VideoDownloader)
+    monkeypatch.setattr(api_client, "get_video_detail", _fake_get_video_detail)
+
+    result = await downloader.download({"aweme_id": "7711"})
+
+    assert result.failed == 1
+    assert downloader.item_reason_summary() == {
+        "failed": [{"reason": item_reasons.FAIL_SIGNATURE_REJECTED, "count": 1}]
+    }
+
+    await api_client.close()
+
+
+@pytest.mark.asyncio
 async def test_existing_video_skip_row_carries_local_file_reason(tmp_path):
     aweme_id = "7552196871758843145"
     (tmp_path / f"2026-02-18_demo_{aweme_id}.mp4").write_bytes(b"1")

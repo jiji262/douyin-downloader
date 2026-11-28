@@ -917,9 +917,7 @@ def test_folded_bridge_failure_carries_the_bridge_code():
     assert folded.detail == "PAGE_LOAD_FAILED"
 
 
-def _rejected_mix_list_downloader(
-    *, via_bridge, detail="Blocked by ArgusSecurityPlugin Uifid Not Found"
-):
+def _rejected_mix_list_downloader(*, via_bridge, **signing):
     from core.api_client import DouyinAPIClient, FailedPayload
 
     async def _unused(self, _mix_id, cursor=0, count=20):
@@ -929,7 +927,11 @@ def _rejected_mix_list_downloader(
 
     async def _get_user_mix(_sec_uid, max_cursor=0, count=20):
         failure = FailedPayload(
-            FailedPayload.REJECTED, status=403, detail=detail, via_bridge=via_bridge
+            FailedPayload.REJECTED,
+            status=403,
+            detail="Blocked by ArgusSecurityPlugin Uifid Not Found",
+            via_bridge=via_bridge,
+            **signing,
         )
         return DouyinAPIClient._normalize_paged_response(failure, item_keys=["mix_infos"])
 
@@ -950,31 +952,33 @@ def test_mix_list_rejection_names_the_rejection_instead_of_rate_limit():
     assert "可能被限流" not in message and "重新登录" not in message
 
 
-def test_direct_argus_rejection_without_uifid_asks_to_log_in_again():
-    """直连（CLI）且 cookie 里没有 UIFID：请求没签上名，重新登录拿到完整 cookie 就能过。"""
+def _direct_rejection_message(**signing):
     from core.user_modes.base_strategy import PageRequestFailedError
 
-    strategy = MixUserModeStrategy(_rejected_mix_list_downloader(via_bridge=False))
+    strategy = MixUserModeStrategy(_rejected_mix_list_downloader(via_bridge=False, **signing))
     with pytest.raises(PageRequestFailedError) as info:
         asyncio.run(strategy.collect_items("sec_uid_x", {"uid": "uid-1"}))
+    return str(info.value)
 
-    message = str(info.value)
+
+def test_direct_argus_rejection_says_retry_and_relogin_are_useless():
+    """没走签名的端点被门禁（桌面版直连，或刚进门禁名单）：body 同样是 Uifid Not Found，
+    但换 cookie 也没用，不能叫用户重新登录。"""
+    message = _direct_rejection_message()
+    assert "重试或重新登录都无效" in message and "当前运行方式不支持" in message
+
+
+def test_direct_argus_rejection_without_uifid_asks_to_log_in_again():
+    """门禁端点直连（CLI）但 cookie 没有可用的 UIFID：请求没签上名，重新登录就能过。"""
+    message = _direct_rejection_message(uifid_missing=True)
     assert "UIFID" in message and "重新登录后再试" in message
     assert "都无效" not in message
 
 
-def test_direct_argus_rejection_of_the_signature_says_retry_and_relogin_are_useless():
+def test_direct_argus_rejection_of_the_signature_says_an_update_is_needed():
     """签了名仍被拒：盐或算法变了，换 cookie 也没用。"""
-    from core.user_modes.base_strategy import PageRequestFailedError
-
-    downloader = _rejected_mix_list_downloader(
-        via_bridge=False, detail="Blocked by ArgusSecurityPlugin Sign Invalid"
-    )
-    strategy = MixUserModeStrategy(downloader)
-    with pytest.raises(PageRequestFailedError) as info:
-        asyncio.run(strategy.collect_items("sec_uid_x", {"uid": "uid-1"}))
-
-    assert "重试或重新登录都无效" in str(info.value)
+    message = _direct_rejection_message(websign_rejected=True)
+    assert "重试或重新登录都无效" in message and "需要更新程序" in message
 
 
 def test_mix_list_bridge_transport_failure_names_the_bridge_code():

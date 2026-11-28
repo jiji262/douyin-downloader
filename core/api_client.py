@@ -16,7 +16,7 @@ import aiohttp
 from yarl import URL
 
 from auth import MsTokenManager
-from core import douyin_mobile
+from core import douyin_mobile, item_reasons
 from core.live_streams import flight_text_rows, inline_stream_data
 from utils.cookie_utils import sanitize_cookies
 from utils.logger import safe_log_url, setup_logger
@@ -59,6 +59,9 @@ _SERVER_ERROR_MIN_STATUS = 500
 # ``Blocked by ArgusSecurityPlugin Uifid Not Found``——请求形状被确定性拒绝,重试 /
 # 等待 / 重新登录都无效(docs/spec/common-mistakes.md「Argus 门禁」)。
 ARGUS_REJECTION_MARKER = "ArgusSecurityPlugin"
+# 直连被拒时 body 带这句 = cookie 里没有 UIFID，请求没签上名（见 utils/websign.py）；
+# 重新登录拿到完整 cookie 就能过。其他直连拒绝说明签名本身不被接受，换 cookie 也没用。
+ARGUS_UIFID_MISSING = "Uifid Not Found"
 _ARGUS_REJECTION_STATUS = 403
 # 失败响应 body 只取前 80 字进日志:够看出 Uifid / Signature / Sign Invalid 三种提示。
 _ERROR_BODY_LOG_CHARS = 80
@@ -176,13 +179,25 @@ class FailedPayload(dict):
     BRIDGE_ERROR = "bridge_error"
 
     def __init__(
-        self, kind: str, *, status: int = 0, detail: str = "", via_bridge: bool = False
+        self,
+        kind: str,
+        *,
+        status: int = 0,
+        detail: str = "",
+        via_bridge: bool = False,
+        websign_rejected: bool = False,
+        uifid_missing: bool = False,
     ) -> None:
         super().__init__()
         self.kind = kind
         self.status = status
         self.detail = detail
         self.via_bridge = via_bridge
+        # 带了纯 Python websign 仍被拒、且不是缺 UIFID:抖音不再接受这套签名
+        self.websign_rejected = websign_rejected
+        # 门禁端点直连要签名,但 cookie 没有可用的 UIFID(没有,或抖音回 Uifid Not Found):
+        # 重新登录能拿到。两者都为 False 的直连拒绝是没走签名的端点被门禁了。
+        self.uifid_missing = uifid_missing
 
 
 def _is_login_required(data: object) -> bool:
@@ -260,7 +275,8 @@ def _safe_error_text(exc: Exception) -> str:
 
 
 async def _read_error_body_prefix(response: Any) -> str:
-    """非 200 响应 body 的前 80 字,只用于日志与 Argus 判定;读失败不影响重试流程。
+    """非 200 响应 body 的开头(最多 _ERROR_BODY_READ_BYTES 字节),只用于日志与 Argus 判定;
+    读失败不影响重试流程。日志只打前 _ERROR_BODY_LOG_CHARS 字,由调用方截。
 
     有界读取(字节数 + 时长):超时 / 断流时保留已经收到的部分,别让慢速 body
     把请求挂到超时,也别因此丢掉已到手的 Argus 标记。
@@ -282,7 +298,7 @@ async def _read_error_body_prefix(response: Any) -> str:
         await asyncio.wait({reader}, timeout=_ERROR_BODY_READ_TIMEOUT_SECONDS)
     finally:
         reader.cancel()
-    return bytes(received).decode("utf-8", "replace")[:_ERROR_BODY_LOG_CHARS]
+    return bytes(received).decode("utf-8", "replace")
 
 
 def _consume_task_exception(task: "asyncio.Future[Any]") -> None:
@@ -394,6 +410,11 @@ class DouyinAPIClient:
         self._browser_post_aweme_items: Dict[str, Dict[str, Any]] = {}
         # 网页端回 story_25_filter、App 接口也没取到的作品 ID,供条目失败原因区分。
         self._story_detail_failures: set[str] = set()
+        # 详情请求带了 websign 仍被拒的作品 ID,同样只用于给出准确的失败原因。
+        self._signature_rejected_details: set[str] = set()
+        # 直连时带了 websign 的请求仍被 Argus 拒绝（且不是缺 UIFID）、没能换参数恢复：
+        # 抖音不再接受这套签名。只记事实，要不要提示、怎么提示由调用方决定。
+        self.websign_rejected = False
         self._browser_post_stats: Dict[str, int] = {}
         selected_ua = random.choice(_USER_AGENT_POOL)
         self.headers = {
@@ -583,6 +604,9 @@ class DouyinAPIClient:
                 "headers": headers,
                 "proxy": self.proxy or None,
             }
+            if websign_uifid:
+                # 跳转时 aiohttp 会带着自定义的 uifid 头去新主机;门禁接口本身不跳转。
+                request_kwargs["allow_redirects"] = False
             if method == "POST":
                 request_kwargs["data"] = data or {}
             try:
@@ -633,7 +657,8 @@ class DouyinAPIClient:
                                 path,
                             )
                         return result
-                    body_prefix = await _read_error_body_prefix(response)
+                    error_body = await _read_error_body_prefix(response)
+                    body_prefix = error_body[:_ERROR_BODY_LOG_CHARS]
                     risk_control_hit = response.status in _RISK_CONTROL_HTTP_STATUSES
                     terminal = _is_argus_rejection(response.status, body_prefix) or (
                         response.status < 500 and not risk_control_hit
@@ -653,8 +678,16 @@ class DouyinAPIClient:
                         )
                         if not _is_argus_rejection(response.status, body_prefix):
                             return {}
+                        # 在完整读到的 body 里找:日志截断的 80 字可能截掉这句。
+                        websign_rejected = bool(websign_uifid) and (
+                            ARGUS_UIFID_MISSING not in error_body
+                        )
                         return FailedPayload(
-                            FailedPayload.REJECTED, status=response.status, detail=body_prefix
+                            FailedPayload.REJECTED,
+                            status=response.status,
+                            detail=body_prefix,
+                            websign_rejected=websign_rejected,
+                            uifid_missing=websign and not websign_rejected,
                         )
                     last_exc = RuntimeError(f"HTTP {response.status} for {path}")
                     logger.warning(
@@ -746,6 +779,7 @@ class DouyinAPIClient:
         data: Optional[Dict[str, Any]] = None,
         request_headers: Optional[Dict[str, str]] = None,
         suppress_error: bool = False,
+        record_websign_rejection: bool = True,
     ) -> Dict[str, Any]:
         """被 ArgusSecurityPlugin 门禁的端点入口。
 
@@ -754,9 +788,10 @@ class DouyinAPIClient:
         并由 ``utils/websign.py`` 补同样的签名(需要 uifid cookie)。
         经 bridge 的 403/429 不重试:Argus 拒绝是确定性的,重试只会
         加速触发验证码。5xx 与反爬空 200 是瞬时的,与 aiohttp 路径同档重试。
+        ``record_websign_rejection=False``:调用方还会换参数再试,由它自己决定记不记。
         """
         if self.page_bridge is None:
-            return await self._request_json(
+            result = await self._request_json(
                 path,
                 params,
                 method=method,
@@ -765,6 +800,9 @@ class DouyinAPIClient:
                 suppress_error=suppress_error,
                 websign=True,
             )
+            if record_websign_rejection and getattr(result, "websign_rejected", False):
+                self.websign_rejected = True
+            return result
         started = time.monotonic()
         logger.info(
             "Douyin API request via page bridge: path=%s method=%s param_keys=%s",
@@ -938,6 +976,11 @@ class DouyinAPIClient:
     async def get_video_detail(
         self, aweme_id: str, *, suppress_error: bool = False
     ) -> Optional[Dict[str, Any]]:
+        # 失败分类只反映这一次查询：同一作品再查时不能沿用上一次的结论。
+        self._story_detail_failures.discard(str(aweme_id))
+        self._signature_rejected_details.discard(str(aweme_id))
+        signature_rejected = False
+        answered = False
         for aid in self._DETAIL_AID_CANDIDATES:
             params = await self._default_query()
             params.update(
@@ -951,9 +994,12 @@ class DouyinAPIClient:
                 "/aweme/v1/web/aweme/detail/",
                 params,
                 suppress_error=(suppress_error or aid != self._DETAIL_AID_CANDIDATES[-1]),
+                record_websign_rejection=False,
             )
             if not data:
+                signature_rejected = signature_rejected or getattr(data, "websign_rejected", False)
                 continue
+            answered = True
 
             detail = data.get("aweme_detail")
             if detail:
@@ -977,6 +1023,10 @@ class DouyinAPIClient:
             # aweme_detail is null without a filter reason — no retry needed
             break
 
+        if signature_rejected and not answered:
+            # 另一个 aid 正常应答（哪怕详情为空）说明签名还能用，失败另有原因。
+            self._signature_rejected_details.add(str(aweme_id))
+            self.websign_rejected = True
         return None
 
     async def _fetch_story_detail(self, aweme_id: str) -> Optional[Dict[str, Any]]:
@@ -989,6 +1039,18 @@ class DouyinAPIClient:
     def story_detail_failed(self, aweme_id: str) -> bool:
         """该作品是日常、且 App 接口也没取到详情(用于给出更准确的失败原因)。"""
         return str(aweme_id) in self._story_detail_failures
+
+    def detail_signature_rejected(self, aweme_id: str) -> bool:
+        """该作品的详情请求带了 websign 仍被抖音拒绝(用于给出更准确的失败原因)。"""
+        return str(aweme_id) in self._signature_rejected_details
+
+    def detail_failure_reason(self, aweme_id: str) -> str:
+        """``get_video_detail`` 回空时给用户的条目原因;首次下载和失败项重试共用。"""
+        if self.story_detail_failed(aweme_id):
+            return item_reasons.FAIL_STORY_DETAIL_UNAVAILABLE
+        if self.detail_signature_rejected(aweme_id):
+            return item_reasons.FAIL_SIGNATURE_REJECTED
+        return item_reasons.FAIL_DETAIL_UNAVAILABLE
 
     async def get_user_post(
         self, sec_uid: str, max_cursor: int = 0, count: int = 18

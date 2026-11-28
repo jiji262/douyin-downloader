@@ -1,6 +1,5 @@
 from typing import Any, Dict
 
-from core import item_reasons
 from core.downloader_base import BaseDownloader, DownloadResult
 from utils.logger import setup_logger
 
@@ -33,11 +32,7 @@ class VideoDownloader(BaseDownloader):
         if not aweme_data:
             logger.error("Failed to get video detail: %s", aweme_id)
             result.failed += 1
-            reason = (
-                item_reasons.FAIL_STORY_DETAIL_UNAVAILABLE
-                if self.api_client.story_detail_failed(aweme_id)
-                else item_reasons.FAIL_DETAIL_UNAVAILABLE
-            )
+            reason = self.api_client.detail_failure_reason(aweme_id)
             self._progress_advance_item("failed", str(aweme_id), reason)
             return result
 
