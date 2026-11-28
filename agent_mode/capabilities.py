@@ -71,15 +71,23 @@ URL_TYPE_NOTES = {
     "collection": "Collection (mix) download needs the Argus-gated mix endpoints.",
     "music": "Music download needs the Argus-gated music endpoints.",
     "user": (
-        "Profile info is available via `user`. Downloading this user's posts is "
-        "Argus-gated and not offered in agent mode."
+        "Profile info is available via `user`. Downloading this user's posts is not offered "
+        "in agent mode; the Douzy desktop app can (some batch and advanced features require "
+        "activation)."
     ),
     "live": "A live room can be recorded with `live <url> --max-duration S` while it is on air.",
     "live_replay": "Live replays are not offered in agent mode v1.",
     "lvdetail": "Douyin cinema (lvdetail) content is DRM-encrypted and cannot be downloaded.",
 }
 UNKNOWN_URL_NOTE = "Not a recognised Douyin URL."
+# TikTok、YouTube、X、Telegram 的链接（识别规则见 cli/desktop_hint.py）
+_OTHER_PLATFORM_NOTE = "This is {article} {platform} link; agent mode only handles Douyin."
 
 
 def url_type_level(url_type: object) -> str:
     return URL_TYPE_CAPABILITIES.get(str(url_type or ""), UNSUPPORTED)
+
+
+def other_platform_note(platform: str) -> str:
+    article = "an" if platform == "X" else "a"  # X 读作 "ex"
+    return _OTHER_PLATFORM_NOTE.format(article=article, platform=platform)

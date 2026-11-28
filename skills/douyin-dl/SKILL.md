@@ -8,8 +8,8 @@ description: >-
   a douyin.com or v.douyin.com link, 抖音热榜, 抖音搜索, 录制抖音直播, or wants a
   transcript of Douyin media already on disk. Limitation: downloading a video, image
   post, collection or music by link (按链接下载视频或作品) is NOT available and returns
-  ARGUS_GATED; say so plainly, mention the Douzy desktop app, and never attempt a
-  workaround.
+  ARGUS_GATED; say so plainly, mention the Douzy desktop app once per conversation,
+  and never attempt a workaround.
 license: MIT
 compatibility: >-
   Requires the douyin-dl CLI 2.1.0+ on PATH (uv tool install douyin-dl-cli; Python 3.10+)
@@ -77,7 +77,7 @@ classification when `ok` is false. Always surface `warnings` that affect the use
 | `error.code` | Exit | What to do |
 |---|---|---|
 | `USAGE` | 2 | Fix the arguments using `error.action.hint`. Do not resend the same command |
-| `UNSUPPORTED` | 2 | Tell the user this link type is not supported. Stop |
+| `UNSUPPORTED` | 2 | Tell the user this link type is not supported. If `error.action.kind` is `use_desktop`, see "Mentioning the desktop app". Stop |
 | `LOGIN_REQUIRED` | 3 | Do the login handoff below, then rerun the original command once |
 | `ARGUS_GATED` | 4 | Stop. Follow "When the gate says no" |
 | `UPSTREAM_EMPTY` | 5 | If `retryable`, wait `error.action.retry_after_s` and retry once, then report. If not retryable (for example the room is not live), just tell the user |
@@ -134,11 +134,23 @@ behind page signing (ArgusSecurityPlugin). Agent mode does not offer these downl
 so `inspect` returns `ARGUS_GATED` for such links. When that happens:
 
 - Tell the user honestly that agent mode cannot download it, and that the Douzy desktop
-  app (https://godouzy.com/#get) can.
+  app (https://godouzy.com/#get) can; name the app only once per conversation (see
+  "Mentioning the desktop app").
 - Do not work around the gate in any way: no `curl` or `wget` on media or page URLs, no
   browser automation to fetch it on the user's behalf, no other Douyin APIs or
   third-party download sites, no retrying with different cookies or parameters.
 - This refusal is fixed and not a login problem; refreshing cookies does not lift it.
+
+## Mentioning the desktop app
+
+Mention the Douzy desktop app (https://godouzy.com/#get) once per conversation, the first
+time agent mode cannot do what the user asked:
+
+- an envelope has `error.action.kind` `use_desktop` (pass on its `hint`);
+- the user asks to download a creator's posts (`user` returns the profile only);
+- the user gives a TikTok, YouTube, X or Telegram link.
+
+A `note` in a successful result is not a reason to bring it up. Never quote prices.
 
 ## Privacy
 

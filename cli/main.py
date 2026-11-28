@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from auth import CookieManager
+from cli.desktop_hint import DesktopHints, other_platform
 from cli.login_flow import can_interactive_login, interactive_relogin
 from cli.progress_display import ProgressDisplay
 from config import ConfigLoader
@@ -90,13 +91,30 @@ async def _run_with_relogin(make_coro, cookie_manager, *, serve=False, allow_rel
             display.print_success("已更新登录态，正在重试…")
 
 
+def _fully_downloaded(result) -> bool:
+    if not result or not result.total or result.failed:
+        return False
+    return not getattr(result, "incomplete_reason", None)
+
+
+def _explain_rejected_signature(api_client, result, hints: DesktopHints) -> None:
+    """抖音不再接受本程序的请求签名、且这条链接没下全时说明原因（每次运行一次）。"""
+    if _fully_downloaded(result) or not getattr(api_client, "websign_rejected", False):
+        return
+    message = hints.signature_rejected()
+    if message:
+        display.print_warning(message)
+
+
 async def download_url(
     url: str,
     config: ConfigLoader,
     cookie_manager: CookieManager,
     database: Database = None,
     progress_reporter: ProgressDisplay = None,
+    desktop_hints: DesktopHints = None,
 ):
+    hints = desktop_hints or DesktopHints()
     if progress_reporter:
         progress_reporter.advance_step("初始化", "创建下载组件")
     file_manager = FileManager(config.get("path"))
@@ -127,7 +145,10 @@ async def download_url(
         if not parsed:
             if progress_reporter:
                 progress_reporter.update_step("解析链接", "URL 解析失败")
-            display.print_error(f"Failed to parse URL: {url}")
+            platform = other_platform(url)
+            display.print_error(
+                hints.other_platform(platform) if platform else f"Failed to parse URL: {url}"
+            )
             return None
 
         # 能力门禁：这些类型解析得出来，但永远不会有下载器（见
@@ -179,7 +200,9 @@ async def download_url(
             if progress_reporter:
                 progress_reporter.update_step("执行下载", f"失败：{exc}")
             display.print_error(f"Download failed for {url}: {exc}")
+            _explain_rejected_signature(api_client, None, hints)
             return None
+        _explain_rejected_signature(api_client, result, hints)
 
         if progress_reporter:
             progress_reporter.advance_step(
@@ -306,6 +329,7 @@ async def main_async(args):
         # 默认静默控制台日志，下载完成后再恢复。
         set_console_log_level(logging.CRITICAL)
 
+    desktop_hints = DesktopHints()
     display.start_download_session(len(urls))
     try:
         for i, url in enumerate(urls, 1):
@@ -319,6 +343,7 @@ async def main_async(args):
                         cookie_manager,
                         database,
                         progress_reporter=display,
+                        desktop_hints=desktop_hints,
                     ),
                     cookie_manager,
                     serve=False,

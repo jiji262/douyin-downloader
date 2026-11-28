@@ -445,12 +445,13 @@ def test_login_required_during_post_walk_still_propagates(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _rejected_page(*, via_bridge: bool) -> Dict[str, Any]:
+def _rejected_page(*, via_bridge: bool, **signing: bool) -> Dict[str, Any]:
     failure = FailedPayload(
         FailedPayload.REJECTED,
         status=403,
         detail="Blocked by ArgusSecurityPlugin Uifid Not Found",
         via_bridge=via_bridge,
+        **signing,
     )
     return _normalized_page(failure)
 
@@ -479,9 +480,22 @@ def test_rejected_first_page_fails_once_without_retry(monkeypatch):
     assert "Cookie" not in message and "可能被限流" not in message
 
 
-def test_direct_argus_rejection_on_post_without_uifid_asks_to_log_in_again(monkeypatch):
+def test_direct_argus_rejection_on_post_says_retry_and_relogin_are_useless(monkeypatch):
     monkeypatch.setattr(post_strategy_module, "_POST_PAGE_RETRY_BACKOFF_SECONDS", (0.0, 0.0))
     api = _ScriptedAPI({0: [_rejected_page(via_bridge=False)]})
+    strategy = PostUserModeStrategy(_FakeDownloader(api))
+
+    with pytest.raises(PageRequestFailedError) as info:
+        _run_collect(strategy)
+
+    assert api.calls == [0]
+    assert "重试或重新登录都无效" in str(info.value)
+
+
+def test_direct_argus_rejection_on_post_without_uifid_asks_to_log_in_again(monkeypatch):
+    """门禁端点直连要签名但 cookie 没有可用的 UIFID：重新登录能拿到，提示登录。"""
+    monkeypatch.setattr(post_strategy_module, "_POST_PAGE_RETRY_BACKOFF_SECONDS", (0.0, 0.0))
+    api = _ScriptedAPI({0: [_rejected_page(via_bridge=False, uifid_missing=True)]})
     strategy = PostUserModeStrategy(_FakeDownloader(api))
 
     with pytest.raises(PageRequestFailedError) as info:

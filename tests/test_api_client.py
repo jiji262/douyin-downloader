@@ -1355,6 +1355,8 @@ async def test_bridge_argus_403_is_marked_as_rejection(monkeypatch):
     assert failure.kind == FailedPayload.REJECTED
     assert failure.status == 403
     assert failure.via_bridge is True
+    # 经 bridge 的拒绝与 CLI 的纯 Python 签名无关
+    assert client.websign_rejected is False
     await client.close()
 
 

@@ -57,7 +57,9 @@ def test_agent_error_defaults_and_overrides():
     assert login.exit_code == 3
     assert login.retryable is False
     assert login.action == {"kind": "run_command", "command": "douyin-dl agent login"}
-    assert AgentError("ARGUS_GATED", "x").action["kind"] == "use_desktop"
+    gated = AgentError("ARGUS_GATED", "x").action
+    assert gated["kind"] == "use_desktop"
+    assert "Douzy desktop app can download these: https://godouzy.com/#get" in gated["hint"]
     assert AgentError("UPSTREAM_EMPTY", "x").retryable is True
     assert AgentError("UPSTREAM_EMPTY", "x", retryable=False).retryable is False
     assert "action" not in AgentError("INTERNAL", "x").to_dict()

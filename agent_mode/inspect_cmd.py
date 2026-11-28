@@ -16,9 +16,11 @@ from agent_mode.capabilities import (
     UNSUPPORTED,
     URL_TYPE_NOTES,
     URL_TYPE_SUGGESTED_VERB,
+    other_platform_note,
     url_type_level,
 )
-from agent_mode.envelope import AgentError, clean_text, retry_action
+from agent_mode.envelope import OTHER_PLATFORM_HINT, AgentError, clean_text, retry_action
+from cli.desktop_hint import other_platform
 
 URL_MAX_CHARS = 2048
 SHORT_LINK_RETRY_AFTER_S = 30
@@ -90,6 +92,8 @@ def _classify(raw_input: str, resolved_url: str) -> Dict[str, Any]:
     if url_type:
         parsed = URLParser.parse(resolved_url) or {}
         ids = {k: str(v) for k, v in parsed.items() if k not in _PARSER_META_KEYS}
+    platform = None if url_type else other_platform(resolved_url)
+    note = URL_TYPE_NOTES.get(str(url_type), UNKNOWN_URL_NOTE)
     return {
         "input": clean_text(raw_input, URL_MAX_CHARS),
         "resolved_url": clean_text(resolved_url, URL_MAX_CHARS),
@@ -97,8 +101,15 @@ def _classify(raw_input: str, resolved_url: str) -> Dict[str, Any]:
         "ids": ids,
         "capability": url_type_level(url_type),
         "suggested_verb": URL_TYPE_SUGGESTED_VERB.get(str(url_type)),
-        "note": URL_TYPE_NOTES.get(str(url_type), UNKNOWN_URL_NOTE),
+        "note": other_platform_note(platform) if platform else note,
     }
+
+
+def _desktop_action(url: str) -> Optional[Dict[str, Any]]:
+    """其他平台的链接桌面版能保存，给 use_desktop；其余不支持的链接不给 action。"""
+    if other_platform(url) is None:
+        return None
+    return {"kind": "use_desktop", "hint": OTHER_PLATFORM_HINT}
 
 
 def _unresolved(raw_input: str) -> AgentError:
@@ -126,5 +137,5 @@ async def run_inspect(args: argparse.Namespace) -> Dict[str, Any]:
             data=data,
         )
     if data["capability"] == UNSUPPORTED:
-        raise AgentError("UNSUPPORTED", data["note"], data=data)
+        raise AgentError("UNSUPPORTED", data["note"], action=_desktop_action(url), data=data)
     return data
