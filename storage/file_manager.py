@@ -131,6 +131,9 @@ class FileManager:
         "image/jpg": ".jpg",
         "image/png": ".png",
         "image/webp": ".webp",
+        # 只有 HEIC 一个候选时按真实格式落盘，别把 HEIC 写成打不开的 .jpg。
+        "image/heic": ".heic",
+        "image/heif": ".heif",
     }
 
     # 作者目录层可选风格（与 DEFAULT_CONFIG["author_dir"]、REST SettingsPatch

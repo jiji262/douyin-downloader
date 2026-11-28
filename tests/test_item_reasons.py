@@ -255,6 +255,8 @@ def test_reasons_are_fixed_text_without_placeholders():
     for text in texts:
         assert text.strip() == text and text
         assert "{" not in text and "}" not in text
+        # 任务摘要用「、」连接多组原因（server/jobs.py），界面再按它拆开翻译
+        assert "、" not in text, text
 
 
 # ---------------------------------------------------------------------------

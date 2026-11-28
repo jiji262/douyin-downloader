@@ -917,7 +917,9 @@ def test_folded_bridge_failure_carries_the_bridge_code():
     assert folded.detail == "PAGE_LOAD_FAILED"
 
 
-def _rejected_mix_list_downloader(*, via_bridge):
+def _rejected_mix_list_downloader(
+    *, via_bridge, detail="Blocked by ArgusSecurityPlugin Uifid Not Found"
+):
     from core.api_client import DouyinAPIClient, FailedPayload
 
     async def _unused(self, _mix_id, cursor=0, count=20):
@@ -927,10 +929,7 @@ def _rejected_mix_list_downloader(*, via_bridge):
 
     async def _get_user_mix(_sec_uid, max_cursor=0, count=20):
         failure = FailedPayload(
-            FailedPayload.REJECTED,
-            status=403,
-            detail="Blocked by ArgusSecurityPlugin Uifid Not Found",
-            via_bridge=via_bridge,
+            FailedPayload.REJECTED, status=403, detail=detail, via_bridge=via_bridge
         )
         return DouyinAPIClient._normalize_paged_response(failure, item_keys=["mix_infos"])
 
@@ -951,10 +950,27 @@ def test_mix_list_rejection_names_the_rejection_instead_of_rate_limit():
     assert "可能被限流" not in message and "重新登录" not in message
 
 
-def test_direct_argus_rejection_says_retry_and_relogin_are_useless():
+def test_direct_argus_rejection_without_uifid_asks_to_log_in_again():
+    """直连（CLI）且 cookie 里没有 UIFID：请求没签上名，重新登录拿到完整 cookie 就能过。"""
     from core.user_modes.base_strategy import PageRequestFailedError
 
     strategy = MixUserModeStrategy(_rejected_mix_list_downloader(via_bridge=False))
+    with pytest.raises(PageRequestFailedError) as info:
+        asyncio.run(strategy.collect_items("sec_uid_x", {"uid": "uid-1"}))
+
+    message = str(info.value)
+    assert "UIFID" in message and "重新登录后再试" in message
+    assert "都无效" not in message
+
+
+def test_direct_argus_rejection_of_the_signature_says_retry_and_relogin_are_useless():
+    """签了名仍被拒：盐或算法变了，换 cookie 也没用。"""
+    from core.user_modes.base_strategy import PageRequestFailedError
+
+    downloader = _rejected_mix_list_downloader(
+        via_bridge=False, detail="Blocked by ArgusSecurityPlugin Sign Invalid"
+    )
+    strategy = MixUserModeStrategy(downloader)
     with pytest.raises(PageRequestFailedError) as info:
         asyncio.run(strategy.collect_items("sec_uid_x", {"uid": "uid-1"}))
 

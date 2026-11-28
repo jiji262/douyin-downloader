@@ -761,3 +761,13 @@ async def test_download_file_rejects_incomplete_partial_content_206(tmp_path):
 
     assert ok is False
     assert not target.exists()
+
+
+@pytest.mark.parametrize("content_type,suffix", [("image/heic", ".heic"), ("image/heif", ".heif")])
+def test_heic_response_is_not_saved_as_jpg(tmp_path, content_type, suffix):
+    path = FileManager._resolve_save_path_from_content_type(
+        tmp_path / "demo_1.jpg",
+        {"Content-Type": content_type},
+        prefer_response_content_type=True,
+    )
+    assert path.suffix == suffix

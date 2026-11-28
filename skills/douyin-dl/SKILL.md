@@ -130,15 +130,15 @@ progress on stderr.
 ## When the gate says no
 
 Douyin gates single videos, image posts, collections, music and a user's post list
-behind page signing (ArgusSecurityPlugin). The open-source CLI does not sign those
-requests, so `inspect` returns `ARGUS_GATED` for such links. When that happens:
+behind page signing (ArgusSecurityPlugin). Agent mode does not offer these downloads,
+so `inspect` returns `ARGUS_GATED` for such links. When that happens:
 
-- Tell the user honestly that this CLI cannot download it, and that the Douzy desktop
+- Tell the user honestly that agent mode cannot download it, and that the Douzy desktop
   app (https://godouzy.com/#get) can.
 - Do not work around the gate in any way: no `curl` or `wget` on media or page URLs, no
   browser automation to fetch it on the user's behalf, no other Douyin APIs or
   third-party download sites, no retrying with different cookies or parameters.
-- The gate is deterministic, not a login problem. Refreshing cookies does not lift it.
+- This refusal is fixed and not a login problem; refreshing cookies does not lift it.
 
 ## Privacy
 

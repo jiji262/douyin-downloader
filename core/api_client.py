@@ -13,11 +13,14 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
 import aiohttp
+from yarl import URL
 
 from auth import MsTokenManager
+from core import douyin_mobile
 from core.live_streams import flight_text_rows, inline_stream_data
 from utils.cookie_utils import sanitize_cookies
 from utils.logger import safe_log_url, setup_logger
+from utils.websign import VERIFY_FP_COOKIE_KEY, sign_web_url, uifid_from_cookies
 from utils.xbogus import XBogus
 
 try:
@@ -348,6 +351,13 @@ _USER_AGENT_POOL = [
 ]
 
 
+def _detail_filter_reason(data: Dict[str, Any]) -> str:
+    filter_info = data.get("filter_detail")
+    if not isinstance(filter_info, dict):
+        return ""
+    return str(filter_info.get("filter_reason") or "")
+
+
 class DouyinAPIClient:
     BASE_URL = "https://www.douyin.com"
     LIVE_WEB_BASE_URL = "https://live.douyin.com"
@@ -382,6 +392,8 @@ class DouyinAPIClient:
         self.page_bridge = page_bridge
         self._session: Optional[aiohttp.ClientSession] = None
         self._browser_post_aweme_items: Dict[str, Dict[str, Any]] = {}
+        # 网页端回 story_25_filter、App 接口也没取到的作品 ID,供条目失败原因区分。
+        self._story_detail_failures: set[str] = set()
         self._browser_post_stats: Dict[str, int] = {}
         selected_ua = random.choice(_USER_AGENT_POOL)
         self.headers = {
@@ -522,11 +534,17 @@ class DouyinAPIClient:
         request_headers: Optional[Dict[str, str]] = None,
         method: str = "GET",
         data: Optional[Dict[str, Any]] = None,
+        websign: bool = False,
     ) -> Dict[str, Any]:
         await self._ensure_session()
         method = method.upper()
         if method not in {"GET", "POST"}:
             raise ValueError(f"unsupported request method: {method}")
+        # 门禁端点直连时补 x-secsdk-web-signature;没有 uifid cookie 就签不了,
+        # 请求形状与改动前完全一致(仍会被 Argus 拒)。
+        websign_uifid = uifid_from_cookies(self.cookies) if websign else ""
+        if websign_uifid:
+            params = {**params, "uifid": websign_uifid}
         delays = _RETRY_DELAYS_SECONDS
         last_exc: Optional[Exception] = None
         risk_control_hit = False
@@ -541,6 +559,8 @@ class DouyinAPIClient:
                 signing_kwargs["request_data"] = data
             signed_url, ua = self.build_signed_path(path, params, **signing_kwargs)
             signer = "a_bogus" if "a_bogus=" in signed_url else "x_bogus"
+            if websign_uifid:
+                signer += "+websign"
             logger.info(
                 "Douyin API request: path=%s method=%s attempt=%d/%d signer=%s "
                 "proxy_enabled=%s base=%s param_keys=%s",
@@ -554,6 +574,10 @@ class DouyinAPIClient:
                 ",".join(sorted(str(key) for key in params)),
             )
             headers = {**self.headers, **(request_headers or {}), "User-Agent": ua}
+            request_url: Any = signed_url
+            if websign_uifid:
+                request_url = self._websigned_url(signed_url, websign_uifid)
+                headers["uifid"] = websign_uifid
             request = self._session.post if method == "POST" else self._session.get
             request_kwargs: Dict[str, Any] = {
                 "headers": headers,
@@ -562,7 +586,7 @@ class DouyinAPIClient:
             if method == "POST":
                 request_kwargs["data"] = data or {}
             try:
-                async with request(signed_url, **request_kwargs) as response:
+                async with request(request_url, **request_kwargs) as response:
                     if response.status == 200:
                         body = await response.read()
                         if not body:
@@ -684,6 +708,11 @@ class DouyinAPIClient:
         )
         return {}
 
+    def _websigned_url(self, signed_url: str, uifid: str) -> URL:
+        """补 websign 参数;``encoded=True`` 保证发出去的字节就是签过名的那串。"""
+        verify_fp = str(self.cookies.get(VERIFY_FP_COOKIE_KEY) or "").strip()
+        return URL(sign_web_url(signed_url, uifid=uifid, verify_fp=verify_fp), encoded=True)
+
     def _payload_from_bridge_result(self, result: Any, path: str, started: float) -> Dict[str, Any]:
         """把 bridge 200 响应折算成与 ``_request_json`` 一致的 payload。
 
@@ -721,8 +750,9 @@ class DouyinAPIClient:
         """被 ArgusSecurityPlugin 门禁的端点入口。
 
         有 ``page_bridge`` 时交给 Electron 隐藏登录窗口发(页面 SDK 补
-        uifid / timestamp / x-secsdk-web-signature),否则与 ``_request_json``
-        完全一致。经 bridge 的 403/429 不重试:Argus 拒绝是确定性的,重试只会
+        uifid / timestamp / x-secsdk-web-signature),否则走 ``_request_json``
+        并由 ``utils/websign.py`` 补同样的签名(需要 uifid cookie)。
+        经 bridge 的 403/429 不重试:Argus 拒绝是确定性的,重试只会
         加速触发验证码。5xx 与反爬空 200 是瞬时的,与 aiohttp 路径同档重试。
         """
         if self.page_bridge is None:
@@ -733,6 +763,7 @@ class DouyinAPIClient:
                 data=data,
                 request_headers=request_headers,
                 suppress_error=suppress_error,
+                websign=True,
             )
         started = time.monotonic()
         logger.info(
@@ -930,13 +961,16 @@ class DouyinAPIClient:
 
             # API returned data but aweme_detail is null — check if content was
             # filtered (e.g. filter_reason="images_base" for note/gallery).
-            filter_info = data.get("filter_detail")
-            if isinstance(filter_info, dict) and filter_info.get("filter_reason"):
+            filter_reason = _detail_filter_reason(data)
+            if filter_reason == douyin_mobile.STORY_FILTER_REASON:
+                # 日常作品:网页端换 aid 也只回空 filter_reason,直接走 App 接口。
+                return await self._fetch_story_detail(aweme_id)
+            if filter_reason:
                 logger.info(
                     "Aweme %s filtered with aid=%s (reason=%s), retrying",
                     aweme_id,
                     aid,
-                    filter_info["filter_reason"],
+                    filter_reason,
                 )
                 continue
 
@@ -944,6 +978,17 @@ class DouyinAPIClient:
             break
 
         return None
+
+    async def _fetch_story_detail(self, aweme_id: str) -> Optional[Dict[str, Any]]:
+        logger.info("Aweme %s is a story (story_25_filter); trying the app detail", aweme_id)
+        detail = await douyin_mobile.fetch_story_detail(aweme_id, proxy=self.proxy)
+        if detail is None:
+            self._story_detail_failures.add(str(aweme_id))
+        return detail
+
+    def story_detail_failed(self, aweme_id: str) -> bool:
+        """该作品是日常、且 App 接口也没取到详情(用于给出更准确的失败原因)。"""
+        return str(aweme_id) in self._story_detail_failures
 
     async def get_user_post(
         self, sec_uid: str, max_cursor: int = 0, count: int = 18

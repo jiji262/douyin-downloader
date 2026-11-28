@@ -13,7 +13,8 @@ UNSUPPORTED = "unsupported"
 LEVELS = (ANONYMOUS, COOKIE, LOGIN, LOCAL, ARGUS_GATED, UNSUPPORTED)
 
 # core/api_client.py 中经 `_request_json_gated` 发出的全部路径。
-# 开源 CLI 没有 page bridge，这些请求会被 ArgusSecurityPlugin 确定性拒绝。
+# 开源 CLI 没有 page bridge，2026-11-28 起由 utils/websign.py 纯 Python 签名；
+# agent 模式暂不提供依赖这些端点的下载，对应链接仍回 ARGUS_GATED。
 GATED_ENDPOINTS = frozenset(
     {
         "/aweme/v1/web/aweme/detail/",
