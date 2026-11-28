@@ -161,6 +161,19 @@ async def test_new_instance_rescans_after_disk_change(tmp_path):
     await api_b.close()
 
 
+@pytest.mark.parametrize("suffix", [".heic", ".heif"])
+@pytest.mark.asyncio
+async def test_heic_only_gallery_counts_as_downloaded(tmp_path, suffix):
+    """只剩 HEIC 候选的日常图集按 .heic / .heif 落盘，再次提交时不能当成没下过。"""
+    aweme_id = "7712098280662909291"
+    (tmp_path / f"2026-11-28_title_{aweme_id}_1{suffix}").write_bytes(b"heic")
+    downloader, api_client = _build_downloader(tmp_path)
+
+    assert downloader._is_locally_downloaded(aweme_id) is True
+
+    await api_client.close()
+
+
 @pytest.mark.asyncio
 async def test_local_index_scans_once_per_downloader_instance(tmp_path, monkeypatch):
     media = tmp_path / "author" / "post"

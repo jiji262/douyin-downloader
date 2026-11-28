@@ -858,6 +858,86 @@ async def test_get_video_detail_returns_on_first_success():
     assert call_count == 1  # no retry needed
 
 
+_STORY_FILTERED = {
+    "aweme_detail": None,
+    "filter_detail": {"aweme_id": "7712", "filter_reason": "story_25_filter", "detail_msg": ""},
+    "status_code": 0,
+}
+
+
+def _stub_story_fallback(monkeypatch, result):
+    from core import douyin_mobile
+
+    calls = []
+
+    async def _fake_fetch(aweme_id, *, proxy=""):
+        calls.append((aweme_id, proxy))
+        return result
+
+    monkeypatch.setattr(douyin_mobile, "fetch_story_detail", _fake_fetch)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_story_filter_goes_straight_to_app_detail(monkeypatch):
+    """日常作品换 aid 也只会回空 filter_reason，不再白发第二次网页请求。"""
+    fallback_calls = _stub_story_fallback(monkeypatch, {"aweme_id": "7712", "is_story": 1})
+    client = DouyinAPIClient({"msToken": "t"}, proxy="http://127.0.0.1:7890")
+    seen_aids = []
+
+    async def _fake_request_json(path, params, **kwargs):
+        seen_aids.append(params.get("aid"))
+        return _STORY_FILTERED
+
+    client._request_json = _fake_request_json
+
+    assert await client.get_video_detail("7712") == {"aweme_id": "7712", "is_story": 1}
+    assert seen_aids == [client._DETAIL_AID_CANDIDATES[0]]
+    assert fallback_calls == [("7712", "http://127.0.0.1:7890")]
+    assert client.story_detail_failed("7712") is False
+
+
+@pytest.mark.asyncio
+async def test_story_filter_through_page_bridge_uses_app_detail(monkeypatch):
+    fallback_calls = _stub_story_fallback(monkeypatch, {"aweme_id": "7712", "is_story": 1})
+    bridge = _FakeBridge(_BridgeResult(200, _STORY_FILTERED))
+    client = DouyinAPIClient({"msToken": "t"}, page_bridge=bridge)
+
+    assert await client.get_video_detail("7712") == {"aweme_id": "7712", "is_story": 1}
+    assert len(bridge.calls) == 1
+    assert fallback_calls == [("7712", "")]
+
+
+@pytest.mark.asyncio
+async def test_failed_story_fallback_returns_none_and_is_remembered(monkeypatch):
+    _stub_story_fallback(monkeypatch, None)
+    client = DouyinAPIClient({"msToken": "t"})
+
+    async def _fake_request_json(path, params, **kwargs):
+        return _STORY_FILTERED
+
+    client._request_json = _fake_request_json
+
+    assert await client.get_video_detail("7712") is None
+    assert client.story_detail_failed("7712") is True
+    assert client.story_detail_failed("other") is False
+
+
+@pytest.mark.asyncio
+async def test_other_filter_reasons_never_use_app_detail(monkeypatch):
+    fallback_calls = _stub_story_fallback(monkeypatch, {"aweme_id": "x"})
+    client = DouyinAPIClient({"msToken": "t"})
+
+    async def _fake_request_json(path, params, **kwargs):
+        return {"aweme_detail": None, "filter_detail": {"filter_reason": "story_24_filter"}}
+
+    client._request_json = _fake_request_json
+
+    assert await client.get_video_detail("7712") is None
+    assert fallback_calls == []
+    assert client.story_detail_failed("7712") is False
+
+
 # ---------------------------------------------------------------------------
 # Page bridge routing (desktop injects a bridge; CLI never does)
 # ---------------------------------------------------------------------------

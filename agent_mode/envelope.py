@@ -15,9 +15,9 @@ EXIT_OK = 0
 AGENT_COMMAND = "douyin-dl agent"
 LOGIN_COMMAND = AGENT_COMMAND + " login"
 DESKTOP_HINT = (
-    "Douyin gates this endpoint behind ArgusSecurityPlugin page signing; the open-source "
-    "CLI cannot call it. Tell the user plainly, and mention the Douzy desktop app, which "
-    "can. Do not try to work around the gate."
+    "Agent mode does not offer downloads that need Douyin's Argus-gated endpoints. Tell "
+    "the user plainly, and mention the Douzy desktop app, which can. Do not try to work "
+    "around the gate."
 )
 USAGE_HINT = "Run `" + AGENT_COMMAND + " --help` for the verbs and their arguments."
 

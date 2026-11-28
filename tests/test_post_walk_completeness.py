@@ -479,7 +479,7 @@ def test_rejected_first_page_fails_once_without_retry(monkeypatch):
     assert "Cookie" not in message and "可能被限流" not in message
 
 
-def test_direct_argus_rejection_on_post_says_retry_and_relogin_are_useless(monkeypatch):
+def test_direct_argus_rejection_on_post_without_uifid_asks_to_log_in_again(monkeypatch):
     monkeypatch.setattr(post_strategy_module, "_POST_PAGE_RETRY_BACKOFF_SECONDS", (0.0, 0.0))
     api = _ScriptedAPI({0: [_rejected_page(via_bridge=False)]})
     strategy = PostUserModeStrategy(_FakeDownloader(api))
@@ -488,7 +488,7 @@ def test_direct_argus_rejection_on_post_says_retry_and_relogin_are_useless(monke
         _run_collect(strategy)
 
     assert api.calls == [0]
-    assert "重试或重新登录都无效" in str(info.value)
+    assert "UIFID" in str(info.value) and "重新登录后再试" in str(info.value)
 
 
 def test_rejected_later_page_keeps_items_and_names_the_rejection(monkeypatch):

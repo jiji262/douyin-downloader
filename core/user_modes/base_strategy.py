@@ -82,6 +82,11 @@ async def fetch_page_folding_bridge_failure(fetcher: Any, *args: Any, **kwargs: 
         return FailedPayload(FailedPayload.BRIDGE_ERROR, detail=str(code), via_bridge=True)
 
 
+# 直连（CLI）被拒时 403 body 带这句 = cookie 里没有 UIFID，请求没签上名（见 utils/websign.py）；
+# 重新登录拿到完整 cookie 就能过。其他直连拒绝说明签名本身不被接受，换 cookie 也没用。
+_ARGUS_UIFID_MISSING = "Uifid Not Found"
+
+
 def page_failure_advice(page: Dict[str, Any]) -> Optional[str]:
     """失败页有具体原因时给用户的说明;普通的请求失败返回 None,由调用方用兜底文案。"""
     if page.get("pagination_missing"):
@@ -98,7 +103,9 @@ def page_failure_advice(page: Dict[str, Any]) -> Optional[str]:
             f"HTTP {failure.status}，重试无效，"
             "请在应用内打开抖音登录窗口，完成可能出现的安全验证后再试"
         )
-    return "抖音安全校验只放行网页内发起的请求，重试或重新登录都无效，当前运行方式不支持该内容"
+    if _ARGUS_UIFID_MISSING in failure.detail:
+        return "cookie 里缺少 UIFID，抖音拒绝了未签名的请求，请重新登录后再试"
+    return "抖音拒绝了本程序的请求签名，重试或重新登录都无效，需要更新程序"
 
 
 def hard_page_failure_message(page: Dict[str, Any], detail: str) -> str:

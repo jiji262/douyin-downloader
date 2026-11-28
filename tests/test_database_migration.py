@@ -296,6 +296,14 @@ def test_order_cover_mirrors_puts_p3_last_and_caps_at_three():
     assert order_cover_mirrors([None, "", "https://p9-x/c.jpg"]) == ["https://p9-x/c.jpg"]
 
 
+def test_order_cover_mirrors_puts_heic_after_every_renderable_mirror():
+    """应用内封面是 Chromium 画的，它不解码 HEIC；p3 只是常 403，仍排在 HEIC 前面。"""
+    heic = "https://p26-sign.douyinpic.com/a~tplv-dy-vqe2-v2:1440:2560:q88.heic"
+    p3_jpeg = "https://p3-sign.douyinpic.com/a~tplv-dy-vqe2-v2:1440:2560:q88.jpeg"
+    p9_jpeg = "https://p9-sign.douyinpic.com/a~tplv-dy-vqe2-v2:1440:2560:q88.jpeg"
+    assert order_cover_mirrors([heic, p3_jpeg, p9_jpeg]) == [p9_jpeg, p3_jpeg, heic]
+
+
 async def test_migration_adds_cover_urls_and_backfills_from_metadata(tmp_path):
     db_path = str(tmp_path / "legacy.db")
     async with aiosqlite.connect(db_path) as conn:
