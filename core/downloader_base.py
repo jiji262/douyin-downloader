@@ -132,6 +132,9 @@ class BaseDownloader(ABC):
             ".png",
             ".webp",
             ".gif",
+            # 只剩 HEIC 候选的图集按真实格式落盘（storage/file_manager.py）。
+            ".heic",
+            ".heif",
             ".mp3",
             ".m4a",
         }
@@ -1782,10 +1785,18 @@ class BaseDownloader(ABC):
             return 0
         return number if number > 0 else 0
 
+    # 同等清晰度下越靠后越不优先：WebP 次之，HEIC / HEIF 最后（Windows 自带看图、
+    # 应用内的 Chromium 都打不开；App 接口给的日常图集第一张常是 HEIC）。
+    _LESS_COMPATIBLE_IMAGE_FORMATS = ((".webp",), (".heic", ".heif"))
+
     @staticmethod
     def _image_format_rank(url: str) -> int:
         path = (urlparse(url).path or "").lower()
-        return 1 if ".webp" in path else 0
+        rank = 0
+        for level, markers in enumerate(BaseDownloader._LESS_COMPATIBLE_IMAGE_FORMATS, start=1):
+            if any(marker in path for marker in markers):
+                rank = level
+        return rank
 
     @staticmethod
     def _is_watermarked_media_url(url: str) -> bool:
@@ -1819,7 +1830,7 @@ class BaseDownloader(ABC):
 
     @staticmethod
     def _infer_image_extension(image_url: str) -> str:
-        allowed_exts = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+        allowed_exts = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif"}
         if not image_url:
             return ".jpg"
 
@@ -1828,7 +1839,7 @@ class BaseDownloader(ABC):
         if raw_suffix in allowed_exts:
             return raw_suffix
 
-        matches = re.findall(r"\.(?:jpe?g|png|webp|gif)(?=[^a-z0-9]|$)", image_path)
+        matches = re.findall(r"\.(?:jpe?g|png|webp|gif|heic|heif)(?=[^a-z0-9]|$)", image_path)
         if matches:
             return matches[-1].lower()
 

@@ -264,7 +264,7 @@ def test_user_accepts_sec_uid_and_urls(client, capsys, target):
     assert (data["nickname"], data["ip_location"]) == ("某 用户", "北京")
     assert len(data["signature"]) == 201 and "\n" not in data["signature"]
     assert [data[field] for field in USER_COUNTS] == [1000, 20, 33, 4444]
-    assert "Argus-gated" in data["note"]
+    assert "not offered in agent mode; the Douzy desktop app can" in data["note"]
     assert client.calls == [("init", ["ttwid"], ""), ("user", SEC_UID)]
 
 

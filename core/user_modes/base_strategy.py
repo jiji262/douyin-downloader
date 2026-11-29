@@ -3,6 +3,7 @@ from __future__ import annotations
 from abc import ABC
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
+from core import item_reasons
 from core.api_client import FailedPayload, LoginRequiredError
 from core.downloader_base import DownloadResult
 from utils.logger import setup_logger
@@ -98,6 +99,10 @@ def page_failure_advice(page: Dict[str, Any]) -> Optional[str]:
             f"HTTP {failure.status}，重试无效，"
             "请在应用内打开抖音登录窗口，完成可能出现的安全验证后再试"
         )
+    if failure.websign_rejected:
+        return item_reasons.FAIL_SIGNATURE_REJECTED
+    if failure.uifid_missing:
+        return "cookie 里缺少 UIFID，抖音拒绝了未签名的请求，请重新登录后再试"
     return "抖音安全校验只放行网页内发起的请求，重试或重新登录都无效，当前运行方式不支持该内容"
 
 

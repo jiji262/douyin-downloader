@@ -231,6 +231,56 @@ async def test_detail_failure_records_item_reason(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_story_detail_failure_uses_the_story_reason(tmp_path, monkeypatch):
+    """日常作品 App 接口也没取到时，不再让用户去「重新登录」。"""
+    downloader, api_client = _build_downloader(tmp_path)
+
+    async def _fake_should_download(self, _aweme_id):
+        return True
+
+    async def _fake_get_video_detail(aweme_id: str):
+        api_client._story_detail_failures.add(aweme_id)
+        return None
+
+    downloader._should_download = _fake_should_download.__get__(downloader, VideoDownloader)
+    monkeypatch.setattr(api_client, "get_video_detail", _fake_get_video_detail)
+
+    result = await downloader.download({"aweme_id": "7712"})
+
+    assert result.failed == 1
+    assert downloader.item_reason_summary() == {
+        "failed": [{"reason": item_reasons.FAIL_STORY_DETAIL_UNAVAILABLE, "count": 1}]
+    }
+
+    await api_client.close()
+
+
+@pytest.mark.asyncio
+async def test_rejected_signature_uses_the_signature_reason(tmp_path, monkeypatch):
+    """签名被抖音拒了：重试、重新登录都没用，原因里不能再叫用户去重新登录。"""
+    downloader, api_client = _build_downloader(tmp_path)
+
+    async def _fake_should_download(self, _aweme_id):
+        return True
+
+    async def _fake_get_video_detail(aweme_id: str):
+        api_client._signature_rejected_details.add(aweme_id)
+        return None
+
+    downloader._should_download = _fake_should_download.__get__(downloader, VideoDownloader)
+    monkeypatch.setattr(api_client, "get_video_detail", _fake_get_video_detail)
+
+    result = await downloader.download({"aweme_id": "7711"})
+
+    assert result.failed == 1
+    assert downloader.item_reason_summary() == {
+        "failed": [{"reason": item_reasons.FAIL_SIGNATURE_REJECTED, "count": 1}]
+    }
+
+    await api_client.close()
+
+
+@pytest.mark.asyncio
 async def test_existing_video_skip_row_carries_local_file_reason(tmp_path):
     aweme_id = "7552196871758843145"
     (tmp_path / f"2026-02-18_demo_{aweme_id}.mp4").write_bytes(b"1")
@@ -1243,6 +1293,49 @@ def test_collect_image_urls_prefers_jpeg_over_webp_companion(tmp_path):
     assert urls == ["https://example.com/image.jpeg"]
 
     asyncio.run(api_client.close())
+
+
+_HEIC_URL = "https://p3-sign.douyinpic.com/obj~tplv-dy-vqe2-v2:1440:2560:q88.heic"
+_JPEG_URL = "https://p3-sign.douyinpic.com/obj~tplv-dy-vqe2-v2:1440:2560:q88.jpeg"
+
+
+def test_collect_image_urls_prefers_jpeg_over_heic_companion(tmp_path):
+    """App 接口（日常兜底）的 url_list 第一张常是 HEIC，很多看图软件和应用内都打不开。"""
+    downloader, api_client = _build_downloader(tmp_path)
+
+    aweme_data = {
+        "aweme_id": "100008",
+        "images": [{"url_list": [_HEIC_URL, _JPEG_URL], "width": 1440, "height": 2560}],
+    }
+
+    assert downloader._collect_image_urls(aweme_data) == [_JPEG_URL]
+    assert downloader._infer_image_extension(_HEIC_URL) == ".heic"
+
+    asyncio.run(api_client.close())
+
+
+@pytest.mark.asyncio
+async def test_lone_heic_image_is_saved_with_heic_suffix(tmp_path, monkeypatch):
+    downloader, api_client = _build_downloader(tmp_path)
+    downloader.config.update(music=False, cover=False, avatar=False, json=False)
+
+    async def _fake_get_session():
+        return object()
+
+    monkeypatch.setattr(api_client, "get_session", _fake_get_session)
+    saved_paths = []
+
+    async def _fake_download_with_retry(self, _url, save_path, _session, **_kwargs):
+        saved_paths.append(save_path)
+        return True
+
+    downloader._download_with_retry = _fake_download_with_retry.__get__(downloader, VideoDownloader)
+    aweme_data = {"aweme_id": "100009", "desc": "日常", "images": [{"url_list": [_HEIC_URL]}]}
+
+    assert await downloader._download_aweme_assets(aweme_data, author_name="作者", mode="post")
+    assert [path.suffix for path in saved_paths] == [".heic"]
+
+    await api_client.close()
 
 
 def test_collect_image_urls_prefers_highest_resolution_clean_source(tmp_path):
