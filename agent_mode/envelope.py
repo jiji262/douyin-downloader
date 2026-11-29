@@ -9,15 +9,21 @@ import sys
 from typing import Any, Dict, List, Optional
 
 from agent_mode.version import get_version
+from cli.desktop_hint import DESKTOP_DOWNLOAD_URL
 
 SCHEMA_VERSION = 1
 EXIT_OK = 0
 AGENT_COMMAND = "douyin-dl agent"
 LOGIN_COMMAND = AGENT_COMMAND + " login"
+# 只陈述事实：什么时候提桌面版由 SKILL.md「Mentioning the desktop app」决定（每段对话一次）。
 DESKTOP_HINT = (
-    "Douyin gates this endpoint behind ArgusSecurityPlugin page signing; the open-source "
-    "CLI cannot call it. Tell the user plainly, and mention the Douzy desktop app, which "
-    "can. Do not try to work around the gate."
+    "Agent mode does not offer downloads that need Douyin's Argus-gated endpoints. Tell "
+    "the user plainly and do not try to work around the gate. The Douzy desktop app can "
+    "download these: " + DESKTOP_DOWNLOAD_URL
+)
+# inspect 收到 TikTok、YouTube、X、Telegram 链接时 use_desktop 的提示
+OTHER_PLATFORM_HINT = (
+    "The Douzy desktop app saves TikTok, YouTube, Telegram and X content: " + DESKTOP_DOWNLOAD_URL
 )
 USAGE_HINT = "Run `" + AGENT_COMMAND + " --help` for the verbs and their arguments."
 

@@ -7,16 +7,22 @@ from urllib.parse import urlparse
 import aiosqlite
 
 
+def _cover_mirror_rank(url: str) -> tuple:
+    parsed = urlparse(url)
+    path = parsed.path.lower()
+    is_heic = ".heic" in path or ".heif" in path
+    return (is_heic, parsed.netloc.startswith("p3-"))
+
+
 def order_cover_mirrors(urls: List[Any]) -> List[str]:
-    """封面镜像排序:p3-* 域名 403 概率高,置后;保序截断 3 个。
+    """封面镜像排序:HEIC 最后(应用内的 Chromium 不解码),p3-* 域名 403 概率高也置后;
+    同档保序,截断 3 个。
 
     Kept identical to the desktop sibling (shared-`aweme` semantics) so
     both projects persist mirrors in the same order.
     """
     cleaned = [u for u in urls if isinstance(u, str) and u]
-    non_p3 = [u for u in cleaned if not urlparse(u).netloc.startswith("p3-")]
-    p3 = [u for u in cleaned if urlparse(u).netloc.startswith("p3-")]
-    return (non_p3 + p3)[:3]
+    return sorted(cleaned, key=_cover_mirror_rank)[:3]
 
 
 def _escape_like(value: str) -> str:

@@ -35,6 +35,12 @@ FAIL_DETAIL_UNAVAILABLE = (
     "抖音未返回作品详情（可能触发了风控验证，或作品已删除 / 不可见），"
     "请确认作品能在抖音打开后重试，或重新登录"
 )
+# 日常作品网页端恒被过滤，已改走 App 接口仍没取到；重新登录也没用，所以不提登录。
+FAIL_STORY_DETAIL_UNAVAILABLE = (
+    "抖音日常作品没有取到详情（可能已过期 / 仅好友可见 / 已删除），请确认能在抖音打开后重试"
+)
+# 直连时带了纯 Python 签名仍被 Argus 拒绝：抖音不再接受这套签名，重试、重新登录都没用。
+FAIL_SIGNATURE_REJECTED = "抖音拒绝了本程序的请求签名，重试或重新登录都无效，需要更新程序"
 FAIL_MISSING_ID = "作品数据缺少 ID"
 FAIL_UNSUPPORTED_MEDIA = "不支持的作品类型"
 

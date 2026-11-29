@@ -44,7 +44,7 @@ douyin-dl agent [--verbose] <verb> [arguments]
 |---|---|
 | `run_command` | A person should run `command` (used for login) |
 | `install` | A dependency is missing; `command` is the exact install command |
-| `use_desktop` | Gated; point the user to the Douzy desktop app |
+| `use_desktop` | Agent mode cannot do this but the Douzy desktop app can (an Argus-gated download, or a TikTok, YouTube, X or Telegram link given to `inspect`); `hint` has the link |
 | `retry_later` | Retry after `retry_after_s` seconds |
 | `fix_usage` | Correct the arguments; see `hint` |
 
@@ -55,7 +55,7 @@ douyin-dl agent [--verbose] <verb> [arguments]
 | (success) | 0 | n/a | `ok: true` |
 | `INTERNAL` | 1 | false | Unexpected exception. `message` is the exception type plus a short detail |
 | `USAGE` | 2 | false | Bad arguments or path, or login requested without a display |
-| `UNSUPPORTED` | 2 | false | Unknown URL, cinema (lvdetail) content, live replays |
+| `UNSUPPORTED` | 2 | false | Unknown URL, cinema (lvdetail) content, live replays. From `inspect`, a TikTok, YouTube, X or Telegram link gets action `use_desktop` |
 | `LOGIN_REQUIRED` | 3 | false | Default action: `run_command` with the login command. True `retryable` means a login attempt timed out |
 | `ARGUS_GATED` | 4 | false | Deterministic gate. Action `use_desktop` |
 | `UPSTREAM_EMPTY` | 5 | true | Empty response, rate limit, anti-bot, or a room that is not live (then `retryable` is false) |
@@ -128,7 +128,10 @@ shortener is not resolved and is classified as it stands.
 | `suggested_verb` | string or null | `user`, `live`, or null |
 | `note` | string | Short explanation |
 
-Errors: `ARGUS_GATED` and `UNSUPPORTED` keep the full classification in `data`.
+Errors: `ARGUS_GATED` and `UNSUPPORTED` keep the full classification in `data`. For a
+TikTok, YouTube, X or Telegram link, `UNSUPPORTED` carries action `use_desktop` and
+`note` (the same text as `error.message`) names the platform; other unsupported links
+have no action.
 `UPSTREAM_EMPTY` (short link could not be resolved) has `data` of
 `{input, resolved_url: null}` and `retry_after_s`.
 
@@ -181,7 +184,8 @@ The argument can be a profile URL (short links included) or a bare `sec_uid`. A
 
 `data`: `sec_uid`, `uid`, `unique_id`, `nickname`, `signature`, `follower_count`,
 `following_count`, `aweme_count`, `total_favorited`, `ip_location?`, `note`. The `note`
-states that downloading the user's posts is gated. Counts are `null` when missing.
+states that agent mode does not download the user's posts and that the Douzy desktop
+app can. Counts are `null` when missing.
 `unique_id` falls back to the short id.
 
 Errors:

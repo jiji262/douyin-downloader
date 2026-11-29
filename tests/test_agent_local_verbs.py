@@ -186,3 +186,36 @@ def test_ndjson_reporter_throttles_progress_but_not_phase_changes():
     ]
     assert isinstance(events.make_reporter(False), events.SilentReporter)
     assert isinstance(events.make_reporter(True), events.NdjsonReporter)
+
+
+OTHER_PLATFORM_ACTION = {
+    "kind": "use_desktop",
+    "hint": "The Douzy desktop app saves TikTok, YouTube, Telegram and X content: "
+    "https://godouzy.com/#get",
+}
+
+
+@pytest.mark.parametrize(
+    ("link", "message"),
+    [
+        (
+            "https://vm.tiktok.com/ZMabc/",
+            "This is a TikTok link; agent mode only handles Douyin.",
+        ),
+        (
+            "看看 https://youtu.be/abc 这个",
+            "This is a YouTube link; agent mode only handles Douyin.",
+        ),
+        ("https://x.com/someone/status/1", "This is an X link; agent mode only handles Douyin."),
+        ("t.me/channel/12", "This is a Telegram link; agent mode only handles Douyin."),
+    ],
+)
+def test_inspect_other_platform_link_points_to_the_desktop(client, capsys, link, message):
+    code, result = _run(capsys, ["inspect", link])
+    assert code == 2
+    assert result["error"]["code"] == "UNSUPPORTED"
+    assert result["error"]["message"] == message
+    assert result["error"]["action"] == OTHER_PLATFORM_ACTION
+    data = result["data"]
+    assert (data["url_type"], data["capability"], data["note"]) == (None, "unsupported", message)
+    assert client.calls == []

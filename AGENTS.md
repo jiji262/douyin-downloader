@@ -54,19 +54,21 @@ A Python-based Douyin (TikTok China) batch downloader that fetches videos, galle
   - `control/__init__.py` — CLI doesn't export `ProgressReporter` classes (desktop UI only).
   - `core/retry_executor.py` — CLI retains an unwired legacy copy; the active desktop implementation depends on desktop-only platform routing and is not auto-synced.
   - `utils/proxy.py` — desktop-only policy for following the OS proxy when the app proxy setting is blank; CLI keeps explicit-only proxy semantics.
-  - `core/page_bridge.py` (desktop-only, absent here) — Douyin's `ArgusSecurityPlugin` 403s non-page requests to `aweme/favorite`, `collects/*`, `aweme/listcollection`, `mix/listcollection` (since 2026-08), `mix/aweme` (since 2026-09-10), and `aweme/detail`, `aweme/post`, `mix/detail`, `mix/list`, `music/detail`, `music/aweme`, `music/list` (since 2026-09-14). Desktop signs them inside its hidden login window; the CLI always runs `DouyinAPIClient(page_bridge=None)`, so `_request_json_gated` falls back to aiohttp and these downloads cannot work in the CLI (profile posts only via the optional Playwright browser fallback, untested against the gate; see README "Current Limitations"). Shared files keep the bridge paths duck-typed (`page_bridge_code`) so they stay byte-identical — do not "fix" the 403 by adding query params or by removing the gated routing here.
-  - Configuring `mode: [post, mix]` here downloads nothing: `mix/list` is behind the Argus gate
-    above, so the collection scan always hard-fails, and `post` is deliberately skipped whenever
-    collection membership is unconfirmed (members must not be misfiled as plain posts). Other
-    selected modes such as `like` and `music` still run. This is an accepted trade-off of the
+  - `core/page_bridge.py` (desktop-only, absent here) — Douyin's `ArgusSecurityPlugin` 403s unsigned requests to `aweme/favorite`, `collects/*`, `aweme/listcollection`, `mix/listcollection` (since 2026-08), `mix/aweme` (since 2026-09-10), and `aweme/detail`, `aweme/post`, `mix/detail`, `mix/list`, `music/detail`, `music/aweme`, `music/list` (since 2026-09-14). Desktop signs them inside its hidden login window. The CLI always runs `DouyinAPIClient(page_bridge=None)`, so since 2026-11-28 `_request_json_gated` signs them in pure Python instead (`utils/websign.py`: `x-secsdk-web-signature` plus a `uifid` header; uifid comes from the `UIFID_TEMP` / `UIFID` cookie, which `tools/cookie_fetcher.py` keeps; the signed URL must be sent with `yarl.URL(..., encoded=True)`). Without a uifid cookie the request goes out unsigned and still 403s, and if Douyin changes the salt or the algorithm these downloads stop working in the CLI again. Shared files keep the bridge paths duck-typed (`page_bridge_code`) so they stay byte-identical — do not remove the gated routing here; desktop still needs it for the bridge.
+  - `mode: [post, mix]` depends on that signature (2026-11-28: `mix/list` / `series/list` answered
+    `status_code=0` and posts downloaded). When `mix/list` is rejected (no uifid cookie, or the
+    signature stops working), the collection scan hard-fails and `post` is deliberately skipped
+    whenever collection membership is unconfirmed (members must not be misfiled as plain posts);
+    other selected modes such as `like` and `music` still run. This is an accepted trade-off of the
     shared routing, not a CLI bug — do not add a CLI-only branch to `core/user_downloader.py`
-    or `core/user_modes/*`, it would break byte-identical sync. Use `mode: [post]` in the CLI.
+    or `core/user_modes/*`, it would break byte-identical sync. If it happens, use `mode: [post]`.
   - Comments in synced shared files may point to `docs/spec/*`, `docs/research/*` or `core/my_content_service.py`; those live in the desktop repo only.
   - `storage/database.py` — desktop adds TikTok, Following, and My Content schema/helpers; only dependency-neutral database tests remain byte-identical.
   - `tests/test_database_platform.py`, `tests/test_database_desktop_schema.py`, `tests/test_retry_executor.py` — desktop-only tests and not present here.
   - Agent mode is CLI-only and absent from desktop (none of it is in the sync list): `agent_mode/`, `skills/`, `.claude-plugin/`, `.github/workflows/release-cli.yml`, `tests/test_agent_*.py`, `tests/test_cli_exit_codes.py`, `tests/test_skill_package.py`.
   - `pyproject.toml` / `requirements.txt` — CLI pins `imageio-ffmpeg==0.8.1` (FFmpeg 9) while desktop stays on 0.6.0: 0.6.0's Linux x86_64 FFmpeg 7.0.2 segfaults on any MPEG-TS input, so live segments never remux to MP4 there (caught by `tests/test_live_downloader_integration.py` on ubuntu). Desktop ships no Linux build.
   - `run.py` — CLI additionally skips `os.chdir` when `argv[1] == "agent"`, so agent paths resolve against the caller's cwd.
+  - `cli/desktop_hint.py` and `tests/test_desktop_hint.py` — CLI-only, never sync to desktop: one-line pointers to the Douzy desktop app for TikTok / YouTube / X / Telegram links and for a rejected websign (shared `DouyinAPIClient.websign_rejected`), at most once per run. Agent mode reuses its host matching.
   - `cli/main.py` — CLI additionally dispatches `douyin-dl agent ...` to `agent_mode.entry.main()` before argparse, and sets exit codes: 3 when a `LoginRequiredError` cannot be recovered (the rest of a URL batch still runs, without further relogin attempts, and the summary is still printed), 1 when nothing in the batch succeeded or was skipped and at least one URL failed.
 
 ### Testing Requirements
