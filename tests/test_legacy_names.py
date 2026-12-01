@@ -4,8 +4,10 @@
 没有作品 ID。下面用冻结的旧规则造出这类文件名，两个时期的清洗规则都覆盖。
 """
 
+import json
 import re
 from datetime import datetime
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -14,6 +16,7 @@ from config import ConfigLoader
 from control import QueueManager, RateLimiter, RetryHandler
 from core import item_reasons
 from core.api_client import DouyinAPIClient
+from core.user_downloader import UserDownloader
 from core.video_downloader import VideoDownloader
 from storage import FileManager
 
@@ -62,10 +65,10 @@ def _legacy_dir(root, item):
     return root / "作者" / "post" / _legacy_stem(item)
 
 
-def _downloader(root):
+def _downloader(root, downloader_type=VideoDownloader):
     config = ConfigLoader()
     config.update(path=str(root))
-    return VideoDownloader(
+    return downloader_type(
         config,
         DouyinAPIClient({}),
         FileManager(str(root)),
@@ -155,8 +158,135 @@ async def test_legacy_name_does_not_cover_other_captions_or_days(tmp_path):
 
 
 async def test_short_name_without_id_still_redownloads(tmp_path):
-    # 自定义模板去掉 {id} 时按文档会再次下载；只有旧版截断名才走兜底。
+    # 其它目录里的短标题不是作品身份凭据。
     item = _aweme("7613345678901234567", desc="短标题")
     _write(tmp_path / "作者" / "post" / "{0}_短标题.mp4".format(_publish_date(item)))
 
     assert await _downloader(tmp_path)._should_download(item["aweme_id"], aweme=item) is True
+
+
+async def test_single_link_checks_legacy_name_after_fetching_detail(tmp_path, monkeypatch):
+    item = _aweme("7514233556677889900")
+    path = _write(_legacy_dir(tmp_path, item) / f"{_legacy_stem(item)}.mp4")
+    downloader = _downloader(tmp_path)
+    monkeypatch.setattr(downloader.api_client, "get_video_detail", AsyncMock(return_value=item))
+    download = AsyncMock(return_value=True)
+    monkeypatch.setattr(downloader, "_download_aweme", download)
+
+    result = await downloader.download({"aweme_id": item["aweme_id"]})
+
+    assert (result.skipped, result.success, result.failed) == (1, 0, 0)
+    download.assert_not_awaited()
+    assert path.read_bytes() == b"media"
+
+
+@pytest.mark.parametrize(
+    "increment,existing,expected",
+    [
+        (True, b"old video", b"old video"),
+        (False, b"old video", b"new video"),
+        (True, b"", b"new video"),
+    ],
+)
+async def test_incremental_batch_protects_idless_target(tmp_path, increment, existing, expected):
+    item = _aweme("7514233556677889900", desc="短标题")
+    item["video"] = {"play_addr": {"url_list": ["https://example.test/video.mp4"]}}
+    path = _write(tmp_path / "作者" / "post" / "短标题.mp4", existing)
+    downloader = _downloader(tmp_path, UserDownloader)
+    downloader.config.update(
+        filename_template="{title}",
+        folderstyle=False,
+        increase={"post": increment},
+        music=False,
+        cover=False,
+        json=False,
+    )
+    downloader.api_client.get_session = AsyncMock(return_value=object())
+
+    async def write_video(_url, target, _session, **_kwargs):
+        target.write_bytes(b"new video")
+        return True
+
+    downloader.file_manager.download_file = AsyncMock(side_effect=write_video)
+    result = await downloader._download_mode_items("post", [item], "作者")
+
+    assert path.read_bytes() == expected
+    assert result.skipped == int(expected == existing)
+    assert result.success == int(expected != existing)
+    assert downloader.file_manager.download_file.await_count == result.success
+
+
+async def test_manifest_identifies_existing_primary_after_template_change(tmp_path):
+    aweme_id = "7514233556677889900"
+    media = _write(tmp_path / "旧目录" / "旧名字_1.webp")
+    cover = _write(tmp_path / "旧目录" / "旧名字_cover.jpg")
+    paths = [str(p.relative_to(tmp_path)).replace("/", "\\") for p in (media, cover)]
+    record = {"aweme_id": aweme_id, "media_type": "gallery", "file_paths": paths}
+    (tmp_path / "download_manifest.jsonl").write_text(
+        "invalid line\n" + json.dumps(record) + "\n", encoding="utf-8"
+    )
+
+    assert await _downloader(tmp_path)._should_download(aweme_id) is False
+    media.write_bytes(b"")
+    assert await _downloader(tmp_path)._should_download(aweme_id) is True
+    media.unlink()
+    assert await _downloader(tmp_path)._should_download(aweme_id) is True
+
+
+async def test_manifest_video_title_can_end_in_cover(tmp_path):
+    item_id = "7514233556677889900"
+    _write(tmp_path / "作品_cover.mp4")
+    record = {"aweme_id": item_id, "file_paths": ["作品_cover.mp4"]}
+    _write(tmp_path / "download_manifest.jsonl", json.dumps(record).encode())
+
+    assert await _downloader(tmp_path)._should_download(item_id) is False
+
+
+async def test_default_work_folder_identifies_idless_media(tmp_path):
+    item_id = "7514233556677889900"
+    path = _write(tmp_path / "作者" / "post" / f"2025-05-15_短标题_{item_id}" / "短标题.mp4")
+    assert await _downloader(tmp_path)._should_download(item_id) is False
+    path.unlink()
+    for sidecar in ("短标题_cover.jpg", "cover.jpg", "avatar.webp", "music.mp3"):
+        _write(path.with_name(sidecar))
+    assert await _downloader(tmp_path)._should_download(item_id) is True
+
+
+async def test_target_match_uses_filesystem_case_rules(tmp_path):
+    path = _write(tmp_path / "作者" / "post" / "Title.mp4")
+    downloader = _downloader(tmp_path)
+    downloader.config.update(filename_template="{title}", folderstyle=False)
+    item = _aweme("7514233556677889900", desc="title")
+    download = await downloader._should_download(
+        item["aweme_id"], aweme=item, author_name="作者", mode="post"
+    )
+    assert download == (not path.with_name("title.mp4").is_file())
+
+
+async def test_disk_check_leaves_deleted_directories_absent(tmp_path):
+    _write(tmp_path / "另一个作品.mp4")
+    downloader = _downloader(tmp_path)
+    downloader.config.update(filename_template="{title}", redownload_missing_files=False)
+    downloader.database = AsyncMock()
+    downloader.database.is_downloaded.return_value = True
+    item = _aweme("7514233556677889900", desc="已删除")
+    assert not await downloader._should_download(
+        item["aweme_id"], aweme=item, author_name="作者", mode="post"
+    )
+    assert not (tmp_path / "作者").exists()
+
+
+async def test_same_name_without_identity_does_not_backfill_another_works_comments(tmp_path):
+    path = _write(tmp_path / "作者" / "post" / "短标题.mp4")
+    comment = _write(path.with_name("短标题_comments.json"), b'{"complete": false}')
+    downloader = _downloader(tmp_path, UserDownloader)
+    downloader.config.update(
+        filename_template="{title}", folderstyle=False, comments={"enabled": True}
+    )
+    downloader._save_comments = AsyncMock(return_value=True)
+    result = await downloader._download_mode_items(
+        "post", [_aweme("7514233556677889900", "短标题")], "作者"
+    )
+    assert result.skipped == 1
+    downloader._save_comments.assert_not_awaited()
+    assert comment.read_bytes() == b'{"complete": false}'

@@ -16,6 +16,7 @@ from control import QueueManager, RateLimiter, RetryHandler
 from core import item_reasons
 from core.api_client import DouyinAPIClient
 from core.comments_collector import CommentsCollector, needs_backfill, read_comments_state
+from core.local_media import LocalMediaIndex
 from core.metadata import (
     build_author_home_url,
     extract_author_sec_uid,
@@ -25,9 +26,8 @@ from core.output_naming import plan_output_paths
 from core.transcript_manager import TranscriptManager
 from storage import Database, FileManager, MetadataHandler
 from storage.database import order_cover_mirrors
-from utils.legacy_names import LegacyNameIndex
 from utils.logger import setup_logger
-from utils.naming import build_aweme_context
+from utils.naming import DEFAULT_FILE_TEMPLATE, build_aweme_context
 from utils.paid_content import (
     detect_mp4_encryption,
     is_paid_content,
@@ -119,25 +119,10 @@ class BaseDownloader(ABC):
         self.metadata_handler = MetadataHandler()
         self.transcript_manager = TranscriptManager(self.config, self.file_manager, self.database)
         self._local_aweme_ids: Optional[set[str]] = None
-        # 与 _local_aweme_ids 同一次扫描建出：旧版截掉了作品 ID 的文件名。
-        self._legacy_names: Optional[LegacyNameIndex] = None
+        self._local_media: Optional[LocalMediaIndex] = None
         # 延迟到事件循环内创建（3.9 上 asyncio.Lock() 在无运行循环时创建
         # 会绑定错误的 loop）。
         self._local_index_build_lock: Optional[asyncio.Lock] = None
-        self._aweme_id_pattern = re.compile(r"(?<!\d)(\d{15,20})(?!\d)")
-        self._local_media_suffixes = {
-            ".mp4",
-            ".jpg",
-            ".jpeg",
-            ".png",
-            ".webp",
-            ".gif",
-            # 只剩 HEIC 候选的图集按真实格式落盘（storage/file_manager.py）。
-            ".heic",
-            ".heif",
-            ".mp3",
-            ".m4a",
-        }
         # 控制终端错误日志量，避免进度条被大量日志打断后出现重复重绘。
         self._download_error_log_count = 0
         self._download_error_log_limit = 5
@@ -373,15 +358,29 @@ class BaseDownloader(ABC):
         *,
         force: bool = False,
         aweme: Optional[Dict[str, Any]] = None,
+        author_name: Optional[str] = None,
+        mode: Optional[str] = None,
+        author_sec_uid: Optional[str] = None,
+        collection_dir: Optional[str] = None,
     ) -> bool:
         """``aweme`` 是条目本身；传了才能认出旧版截掉作品 ID 的文件名。"""
         if force:
             return True
 
         await self._ensure_local_aweme_index()
-        if self._is_locally_downloaded(aweme_id) or self._matches_legacy_name(aweme):
+        if self._is_locally_downloaded(aweme_id):
             logger.info("Aweme %s already exists locally, skipping", aweme_id)
             return self._note_item_reason(aweme_id, item_reasons.SKIP_LOCAL_FILE_EXISTS)
+        reason = await self._existing_aweme_reason(
+            aweme,
+            author_name,
+            mode=mode,
+            author_sec_uid=author_sec_uid,
+            collection_dir=collection_dir,
+        )
+        if reason:
+            logger.info("Skipping aweme %s: %s", aweme_id, reason)
+            return self._note_item_reason(aweme_id, reason)
 
         if self._redownload_missing_files_enabled() or self.database is None:
             return True
@@ -439,44 +438,32 @@ class BaseDownloader(ABC):
             return False
         return aweme_id in self._local_aweme_ids
 
-    def _matches_legacy_name(self, aweme: Optional[Dict[str, Any]]) -> bool:
-        """旧版截断掉作品 ID 的文件名，按发布日期 + 标题对回作品（见 utils.legacy_names）。"""
-        if not aweme or self._legacy_names is None:
-            return False
-        _, publish_date = self._resolve_publish_time(aweme.get("create_time"))
-        # 与 _aweme_file_metadata 取标题的口径一致。
+    async def _existing_aweme_reason(self, aweme, author_name, **location) -> str:
+        if not aweme or self._local_media is None:
+            return ""
+        _, date = self._resolve_publish_time(aweme.get("create_time"))
         title = (aweme.get("desc") or "").strip() or "no_title"
-        return self._legacy_names.matches(publish_date, title, str(aweme.get("aweme_id") or ""))
+        if self._local_media.legacy_names.matches(date, title, str(aweme.get("aweme_id") or "")):
+            return item_reasons.SKIP_LOCAL_FILE_EXISTS
+        template = self.config.get("filename_template") or DEFAULT_FILE_TEMPLATE
+        if author_name is None or template == DEFAULT_FILE_TEMPLATE:
+            return ""
+
+        def target_exists():
+            context = self._build_aweme_file_context(aweme, author_name, create=False, **location)
+            return context and self._local_media.has_target(context)
+
+        if await asyncio.to_thread(target_exists):
+            return item_reasons.SKIP_TARGET_EXISTS
+        return ""
 
     def _build_local_aweme_index(self):
-        base_path = self.file_manager.base_path
-        aweme_ids: set[str] = set()
-        legacy_names = LegacyNameIndex()
-
-        if base_path.exists():
-            for path in base_path.rglob("*"):
-                if not path.is_file():
-                    continue
-                if path.suffix.lower() not in self._local_media_suffixes:
-                    continue
-                # Optional sidecars include the aweme id in their filename but
-                # do not mean the primary video/gallery asset exists. Ignoring
-                # them lets a later run with ``video: true`` fetch the actual
-                # video after an earlier cover-only archive.
-                if path.stem.lower().endswith(("_cover", "_avatar", "_music")):
-                    continue
-                try:
-                    if path.stat().st_size <= 0:
-                        continue
-                except OSError:
-                    continue
-                for match in self._aweme_id_pattern.finditer(path.name):
-                    aweme_ids.add(match.group(1))
-                legacy_names.add(path.stem)
-
-        # 先放旧版名索引：_local_aweme_ids 非 None 即视为索引已建好。
-        self._legacy_names = legacy_names
-        self._local_aweme_ids = aweme_ids
+        template = self.config.get("filename_template") or DEFAULT_FILE_TEMPLATE
+        index = LocalMediaIndex.scan(
+            self.file_manager.base_path, index_targets=template != DEFAULT_FILE_TEMPLATE
+        )
+        self._local_media = index
+        self._local_aweme_ids = index.ids
 
     def _mark_local_aweme_downloaded(self, aweme_id: str):
         if not aweme_id:
@@ -593,6 +580,7 @@ class BaseDownloader(ABC):
         *,
         author_sec_uid: Optional[str] = None,
         collection_dir: Optional[str] = None,
+        create: bool = True,
     ) -> Optional[Dict[str, Any]]:
         metadata = self._aweme_file_metadata(aweme_data)
         if metadata is None:
@@ -609,8 +597,9 @@ class BaseDownloader(ABC):
             mode=mode,
             author_sec_uid=naming_sec_uid,
         )
-        author_dir_style = self.config.get("author_dir") or "nickname"
-        self._report_author_output_dir(author_name, effective_sec_uid, author_dir_style)
+        if create:
+            author_dir_style = self.config.get("author_dir") or "nickname"
+            self._report_author_output_dir(author_name, effective_sec_uid, author_dir_style)
         save_dir, file_stem = plan_output_paths(
             file_manager=self.file_manager,
             config=self.config,
@@ -619,6 +608,7 @@ class BaseDownloader(ABC):
             author_name=author_name,
             author_sec_uid=effective_sec_uid,
             collection_dir=collection_dir,
+            create=create,
             with_transcript=metadata["media_type"] == "video" and self.config.get("video", True),
             suffixes=self._aweme_output_suffixes(aweme_data),
         )
@@ -721,7 +711,12 @@ class BaseDownloader(ABC):
         collection_dir: Optional[str] = None,
     ) -> bool:
         comments_cfg = self._comments_config()
-        if comments_cfg is None:
+        # 只有同路径、无法确认作品身份时，也要保留原作品的评论。
+        aweme_id = str(aweme_data.get("aweme_id") or "")
+        if (
+            comments_cfg is None
+            or self._item_reasons.get(aweme_id) == item_reasons.SKIP_TARGET_EXISTS
+        ):
             return False
 
         file_context = self._build_aweme_file_context(

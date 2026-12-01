@@ -150,6 +150,7 @@ class FileManager:
         *,
         author_sec_uid: Optional[str] = None,
         author_dir_style: str = "nickname",
+        create: bool = True,
     ) -> Path:
         """Return (and create) the configured author-level directory."""
         safe_author = self._compose_author_dir(
@@ -158,7 +159,8 @@ class FileManager:
             author_dir_style,
         )
         author_dir = self.base_path / safe_author
-        author_dir.mkdir(parents=True, exist_ok=True)
+        if create:
+            author_dir.mkdir(parents=True, exist_ok=True)
         return author_dir
 
     def get_save_path(
@@ -175,6 +177,7 @@ class FileManager:
         author_dir_style: str = "nickname",
         group_by_mode: bool = True,
         collection_dir: Optional[str] = None,
+        create: bool = True,
     ) -> Path:
         """Compute (and create) the destination directory for a download.
 
@@ -205,6 +208,7 @@ class FileManager:
             author_name,
             author_sec_uid=author_sec_uid,
             author_dir_style=author_dir_style,
+            create=False,
         )
 
         if mode and group_by_mode:
@@ -227,7 +231,8 @@ class FileManager:
             if leaf:
                 save_dir = save_dir / leaf
 
-        save_dir.mkdir(parents=True, exist_ok=True)
+        if create:
+            save_dir.mkdir(parents=True, exist_ok=True)
         return save_dir
 
     @classmethod

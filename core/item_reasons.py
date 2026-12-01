@@ -17,6 +17,7 @@ import errno
 # ---------------------------------------------------------------------------
 
 SKIP_LOCAL_FILE_EXISTS = "下载目录里已有该作品"
+SKIP_TARGET_EXISTS = "目标路径已有同名媒体，已保留原文件"
 SKIP_HISTORY_EXISTS = "下载历史里已有该作品（已关闭文件缺失时重新下载）"
 SKIP_COMMENTS_EXIST = "已下载过，评论也已保存"
 SKIP_COMMENTS_FAILED = "已下载过，补抓评论失败"

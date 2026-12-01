@@ -45,8 +45,10 @@ class MusicDownloader(BaseDownloader):
         # 这条作品的跳过 / 失败原因由 _should_download / _download_aweme_assets 记下。
         aweme = await self._get_first_music_aweme(str(music_id))
         if aweme and aweme.get("aweme_id"):
-            if not await self._should_download(str(aweme.get("aweme_id")), aweme=aweme):
-                aweme_author = (aweme.get("author") or {}).get("nickname", "music")
+            aweme_author = (aweme.get("author") or {}).get("nickname", "music")
+            if not await self._should_download(
+                str(aweme.get("aweme_id")), aweme=aweme, author_name=aweme_author, mode="music"
+            ):
                 saved = await self._collect_comments_for_existing_aweme(
                     aweme,
                     aweme_author,
@@ -60,7 +62,6 @@ class MusicDownloader(BaseDownloader):
                     self._progress_advance_item("skipped", str(aweme.get("aweme_id")))
                 return result
 
-            aweme_author = (aweme.get("author") or {}).get("nickname", "music")
             success = await self._download_aweme_assets(aweme, aweme_author, mode="music")
             if success:
                 result.success += 1

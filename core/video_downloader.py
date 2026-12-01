@@ -36,6 +36,12 @@ class VideoDownloader(BaseDownloader):
             self._progress_advance_item("failed", str(aweme_id), reason)
             return result
 
+        if should_download:
+            author_name = (aweme_data.get("author") or {}).get("nickname", "unknown")
+            reason = await self._existing_aweme_reason(aweme_data, author_name)
+            if reason:
+                should_download = self._note_item_reason(aweme_id, reason)
+
         if not should_download:
             if await self._collect_comments_for_existing_video(aweme_data):
                 logger.info("Collected comments for already-downloaded video %s", aweme_id)
