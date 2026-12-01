@@ -37,6 +37,7 @@ def plan_output_paths(
     author_sec_uid=None,
     collection_dir=None,
     with_transcript=False,
+    create=True,
     suffixes=(".mp4.tmp", ".transcript.json", "_comments.json"),
 ):
     # author_name 是目录归属的作者，可以和模板里的 {author} 不同（自己的收藏夹
@@ -49,6 +50,7 @@ def plan_output_paths(
         author_dir_style=config.get("author_dir") or "nickname",
         group_by_mode=config.get("group_by_mode", True),
         collection_dir=collection_dir,
+        create=create,
     )
     templates = {"file": config.get("filename_template") or DEFAULT_FILE_TEMPLATE}
     if config.get("folderstyle", True):
@@ -69,5 +71,6 @@ def plan_output_paths(
         fallback="{0}_{1}".format(context.get("date", ""), context.get("id", "")),
     )
     directory = parent / names["folder"] if "folder" in names else parent
-    directory.mkdir(parents=True, exist_ok=True)
+    if create:
+        directory.mkdir(parents=True, exist_ok=True)
     return directory, names["file"]

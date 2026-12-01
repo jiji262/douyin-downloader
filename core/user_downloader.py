@@ -494,6 +494,10 @@ class UserDownloader(BaseDownloader):
                 str(aweme_id or ""),
                 force=force_download,
                 aweme=item,
+                author_name=author_name,
+                mode=mode,
+                author_sec_uid=author_sec_uid,
+                **collection_options,
             ):
                 saved = await self._collect_comments_for_existing_aweme(
                     item,

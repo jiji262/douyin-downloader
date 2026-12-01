@@ -53,7 +53,13 @@ class MixDownloader(BaseDownloader):
                 )
                 return {"status": "failed", "aweme_id": None}
 
-            if not await self._should_download(str(aweme_id), aweme=item):
+            if not await self._should_download(
+                str(aweme_id),
+                aweme=item,
+                author_name=author_name,
+                mode="mix",
+                collection_dir=collection_dir,
+            ):
                 saved = await self._collect_comments_for_existing_aweme(
                     item,
                     author_name,
