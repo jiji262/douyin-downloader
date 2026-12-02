@@ -23,6 +23,7 @@ from core.metadata import (
     extract_video_cover_urls,
 )
 from core.output_naming import plan_output_paths
+from core.saved_video import VideoChoice, inspect_saved_video, probe_total
 from core.transcript_manager import TranscriptManager
 from storage import Database, FileManager, MetadataHandler
 from storage.database import order_cover_mirrors
@@ -774,6 +775,8 @@ class BaseDownloader(ABC):
         downloaded_files: List[Path] = []
 
         session = await self.api_client.get_session()
+        saved_video = None
+        report_video = getattr(self.progress_reporter, "on_video_saved", None)
         video_path: Optional[Path] = None
         primary_media_downloaded = False
         # 可选资产（封面/音乐/头像）相互独立且不影响主媒体成败：统一登记
@@ -796,17 +799,22 @@ class BaseDownloader(ABC):
                         if paid_note
                         else item_reasons.FAIL_NO_VIDEO_URL,
                     )
+                choice = VideoChoice()
                 video_candidates = await self._maybe_promote_original_candidate(
-                    aweme_data, video_candidates, session
+                    aweme_data, video_candidates, session, choice=choice
                 )
 
                 video_path = save_dir / f"{file_stem}.mp4"
                 if not await self._download_video_with_fallback(
-                    video_candidates, video_path, session, aweme_id=aweme_id
+                    video_candidates, video_path, session, aweme_id=aweme_id, choice=choice
                 ):
                     return self._note_item_reason(aweme_id, item_reasons.FAIL_VIDEO_ALL_SOURCES)
                 if not self._discard_if_encrypted(video_path, aweme_id):
                     return self._note_item_reason(aweme_id, item_reasons.FAIL_ENCRYPTED)
+                if choice.saved_from and (self.database or callable(report_video)):
+                    saved_video = await asyncio.get_running_loop().run_in_executor(
+                        None, inspect_saved_video, video_path, choice
+                    )
                 downloaded_files.append(video_path)
                 primary_media_downloaded = True
 
@@ -981,6 +989,7 @@ class BaseDownloader(ABC):
                 "create_time": aweme_data.get("create_time"),
                 "file_path": str(save_dir),
                 "metadata": metadata_json,
+                "saved_video": saved_video,
                 # Attach sec_uid onto the payload so both the batched path
                 # (add_aweme_batch iterates `record["author_sec_uid"]`) and
                 # the single-write path (add_aweme reads the payload as
@@ -1043,6 +1052,8 @@ class BaseDownloader(ABC):
 
         if primary_media_downloaded:
             self._mark_local_aweme_downloaded(aweme_id)
+        if saved_video and callable(report_video):
+            report_video(str(aweme_id), saved_video)
         logger.info("Downloaded selected assets for %s: %s (%s)", media_type, desc, aweme_id)
         return True
 
@@ -1102,6 +1113,7 @@ class BaseDownloader(ABC):
         session,
         *,
         aweme_id: Optional[str] = None,
+        choice: Optional[VideoChoice] = None,
     ) -> bool:
         """在候选地址间降级下载视频：每轮按序各尝试一次，整轮失败再退避重试。
 
@@ -1119,7 +1131,7 @@ class BaseDownloader(ABC):
         on_progress = self._make_item_progress(aweme_id)
 
         async def _attempt_round() -> bool:
-            for url, headers in candidates:
+            for index, (url, headers) in enumerate(candidates):
                 if await self._download_with_retry(
                     url,
                     save_path,
@@ -1129,6 +1141,8 @@ class BaseDownloader(ABC):
                     retry=False,
                     on_progress=on_progress,
                 ):
+                    if choice is not None:
+                        choice.record_winner(index)
                     return True
             raise RuntimeError(
                 f"All {len(candidates)} video url candidate(s) failed for {save_path.name}"
@@ -1375,7 +1389,7 @@ class BaseDownloader(ABC):
         signed_url, ua = self.api_client.build_signed_path("/aweme/v1/play/", params)
         return signed_url, self._download_headers(user_agent=ua)
 
-    # /aweme/v1/play/ 的 ratio=default 会 302 到上传原片。web detail API 的
+    # /aweme/v1/play/ 的 ratio=default 可重定向到平台源版本。web detail API 的
     # bit_rate 阶梯不含该档(实测最高档可比原画小 8 倍),原画只能走这里。
     _ORIGINAL_PROBE_TIMEOUT_SECONDS = 10
 
@@ -1384,6 +1398,8 @@ class BaseDownloader(ABC):
         aweme_data: Dict[str, Any],
         candidates: List[Tuple[str, Dict[str, str]]],
         session,
+        *,
+        choice: Optional[VideoChoice] = None,
     ) -> List[Tuple[str, Dict[str, str]]]:
         """original 画质下探测原画,比所选档大时置顶为首选候选。
 
@@ -1392,6 +1408,7 @@ class BaseDownloader(ABC):
         置顶的是探测时已跟随 302 的直连 CDN 地址,避免下载时重抽 play
         端点的 PCDN 落点;探测失败时保持原候选链,行为与旧版一致。
         """
+        choice = choice or VideoChoice()
         quality = str(self.config.get("video_quality") or "highest").strip().lower()
         # 探测有代价(原片可达转码档 8 倍体积,每条多一次超时上限 10s 的请求),
         # 所以它是 original 这一档的显式语义,而不是 highest 的隐含行为——
@@ -1407,6 +1424,7 @@ class BaseDownloader(ABC):
         play_addr = self._pick_preferred_play_addr(video, quality) or {}
         uri = self._pick_source_uri(video, play_addr, paid=is_paid_content(aweme_data))
         if not uri:
+            choice.playback_reason = "source_unavailable"
             return candidates
         probed = await self._probe_original_play_source(
             str(uri),
@@ -1414,14 +1432,19 @@ class BaseDownloader(ABC):
             need_set_cookie=bool(video.get("is_need_set_cookie")),
         )
         if not probed:
+            choice.playback_reason = "source_unavailable"
             return candidates
         original_url, original_size = probed
+        choice.source_bytes = original_size
         try:
             selected_size = int(play_addr.get("data_size") or 0)
         except (TypeError, ValueError):
             selected_size = 0
         if selected_size and original_size <= selected_size:
+            if original_size < selected_size:
+                choice.playback_reason = "playback_larger"
             return candidates
+        choice.source_first = True
         return [(original_url, self._download_headers())] + candidates
 
     async def _probe_original_play_source(
@@ -1444,9 +1467,13 @@ class BaseDownloader(ABC):
             # 受限作品(video.is_need_set_cookie)官方 App 会附带此标记,
             # 缺失时 play 端点会拒绝。
             params["ss_is_p_v_ss"] = "1"
-        signed_url, ua = self.api_client.build_signed_path("/aweme/v1/play/", params)
-        headers = {**self._download_headers(user_agent=ua), "Range": "bytes=0-0"}
         try:
+            signed_url, ua = self.api_client.build_signed_path("/aweme/v1/play/", params)
+            headers = {
+                **self._download_headers(user_agent=ua),
+                "Range": "bytes=0-0",
+                "Accept-Encoding": "identity",
+            }
             async with session.get(
                 signed_url,
                 headers=headers,
@@ -1458,15 +1485,9 @@ class BaseDownloader(ABC):
                     raise ValueError(f"unexpected status {resp.status}")
                 if not str(resp.content_type or "").startswith("video/"):
                     raise ValueError(f"unexpected content-type {resp.content_type}")
-                content_range = str(resp.headers.get("Content-Range") or "")
-                raw_total = (
-                    content_range.rsplit("/", 1)[-1]
-                    if "/" in content_range
-                    else resp.headers.get("Content-Length")
-                )
-                total = int(raw_total or 0)
+                total = probe_total(resp.status, resp.headers)
                 if total <= 0:
-                    raise ValueError(f"missing total size (Content-Range={content_range!r})")
+                    raise ValueError("missing or invalid total size")
                 return str(resp.url), total
         except Exception as error:
             # 探测是 best-effort:任何失败(网络、WAF 403 限速、签名、假

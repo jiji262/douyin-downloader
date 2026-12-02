@@ -57,6 +57,16 @@ def _cover_urls_from_metadata(metadata: str) -> str:
     return json.dumps(ordered) if ordered else ""
 
 
+def _saved_video_fields(raw: Any) -> Dict[str, Any]:
+    if not raw:
+        return {}
+    try:
+        facts = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return {"saved_video": facts} if isinstance(facts, dict) else {}
+
+
 class Database:
     def __init__(self, db_path: str = "dy_downloader.db"):
         self.db_path = db_path
@@ -175,6 +185,8 @@ class Database:
         # Running initialize() twice must be a no-op.
         cursor = await db.execute("PRAGMA table_info(aweme)")
         existing_columns = {row[1] for row in await cursor.fetchall()}
+        if "saved_video" not in existing_columns:
+            await db.execute("ALTER TABLE aweme ADD COLUMN saved_video TEXT")
         if "author_sec_uid" not in existing_columns:
             await db.execute("ALTER TABLE aweme ADD COLUMN author_sec_uid TEXT")
 
@@ -255,8 +267,8 @@ class Database:
     _AWEME_UPSERT_SQL = """
         INSERT INTO aweme
         (aweme_id, aweme_type, title, author_id, author_name, author_sec_uid,
-         create_time, download_time, file_path, metadata, cover_urls, job_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         create_time, download_time, file_path, metadata, saved_video, cover_urls, job_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(aweme_id) DO UPDATE SET
           aweme_type = CASE WHEN COALESCE(excluded.aweme_type, '') != ''
                             THEN excluded.aweme_type
@@ -282,6 +294,8 @@ class Database:
           file_path = CASE WHEN COALESCE(excluded.file_path, '') != ''
                            THEN excluded.file_path
                            ELSE aweme.file_path END,
+          saved_video = CASE WHEN COALESCE(excluded.file_path, '') != ''
+                             THEN excluded.saved_video ELSE aweme.saved_video END,
           metadata = CASE WHEN COALESCE(excluded.metadata, '') != ''
                           THEN excluded.metadata
                           ELSE aweme.metadata END,
@@ -309,6 +323,7 @@ class Database:
             now_ts if file_path else None,
             item.get("file_path"),
             item.get("metadata"),
+            json.dumps(item["saved_video"]) if item.get("saved_video") else None,
             item.get("cover_urls") or "",
             item.get("job_id") or "",
         )
@@ -437,7 +452,7 @@ class Database:
         offset = max(0, (page - 1) * size)
         cursor = await db.execute(
             f"SELECT aweme_id, aweme_type, title, author_id, author_name, "
-            f"author_sec_uid, create_time, download_time, file_path, cover_urls, job_id "
+            f"author_sec_uid, create_time, download_time, file_path, cover_urls, job_id, saved_video "
             f"FROM aweme {where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?",
             params + [int(size), int(offset)],
         )
@@ -467,6 +482,7 @@ class Database:
                 "file_path": r[8],
                 "cover_urls": _parse_covers(r[9]),
                 "job_id": r[10] or "",
+                **_saved_video_fields(r[11]),
             }
             for r in rows
         ]

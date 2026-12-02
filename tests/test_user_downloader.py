@@ -951,3 +951,52 @@ def test_browser_backend_missing_reason_matches_the_runtime(tmp_path, monkeypatc
 
     monkeypatch.delattr(sys, "frozen", raising=False)
     assert "playwright" in downloader._browser_backend_missing_reason()
+
+
+@pytest.mark.parametrize("cancel_during_flush", [False, True])
+async def test_cancelled_batch_archives_completed_items(tmp_path, monkeypatch, cancel_during_flush):
+    from unittest.mock import AsyncMock
+
+    from storage.database import Database
+
+    downloader = _build_downloader(tmp_path, _FakeAPIClient(), False)
+    db = Database(str(tmp_path / "history.db"))
+    await db.initialize()
+    downloader.database = db
+    waiting = asyncio.Event()
+    allow_write = asyncio.Event()
+    add_batch = db.add_aweme_batch
+
+    async def flush(rows):
+        if cancel_during_flush:
+            waiting.set()
+            await allow_write.wait()
+        await add_batch(rows)
+
+    monkeypatch.setattr(db, "add_aweme_batch", flush)
+    facts = {"source": "playback", "width": 720, "height": 1280}
+
+    async def save(item, _author, *, db_batch, **_options):
+        if item["aweme_id"] == "2":
+            waiting.set()
+            await asyncio.Event().wait()
+        db_batch.append(dict(item, aweme_type="video", file_path="/saved/1.mp4", saved_video=facts))
+        return True
+
+    monkeypatch.setattr(downloader, "_should_download", AsyncMock(return_value=True))
+    monkeypatch.setattr(downloader, "_download_aweme_assets", save)
+    try:
+        items = [_make_aweme("1")] if cancel_during_flush else [_make_aweme("1"), _make_aweme("2")]
+        task = asyncio.create_task(downloader._download_mode_items("post", items, "作者"))
+        await asyncio.wait_for(waiting.wait(), 2)
+        task.cancel()
+        if cancel_during_flush:
+            await asyncio.sleep(0)
+            task.cancel()
+            allow_write.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        rows = (await db.get_aweme_history())["items"]
+        assert [(row["aweme_id"], row["saved_video"]) for row in rows] == [("1", facts)]
+    finally:
+        await db.close()

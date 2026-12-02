@@ -122,7 +122,7 @@ async def test_aweme_assets_pass_aweme_id_into_video_download(tmp_path, monkeypa
     downloader = _build_downloader(tmp_path)
     seen = {}
 
-    async def _fake_fallback(_candidates, save_path, _session, *, aweme_id=None):
+    async def _fake_fallback(_candidates, save_path, _session, *, aweme_id=None, **_kwargs):
         seen["aweme_id"] = aweme_id
         save_path.parent.mkdir(parents=True, exist_ok=True)
         save_path.write_bytes(b"x")
