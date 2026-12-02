@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import sys
 import time
 from importlib.util import find_spec
@@ -445,6 +446,19 @@ class UserDownloader(BaseDownloader):
         # Filtered path is request-scoped — never cached.
         return strategy_cls(self, collects_id=collects_id)
 
+    async def _flush_completed_awemes(self, rows: List[Dict[str, Any]]) -> None:
+        # 收尾可能正在等待数据库写锁。事务完成后再向上层传播取消。
+        write = asyncio.create_task(self.database.add_aweme_batch(rows))
+        cancelled = False
+        while not write.done():
+            try:
+                await asyncio.shield(write)
+            except asyncio.CancelledError:
+                cancelled = True
+        write.result()
+        if cancelled:
+            raise asyncio.CancelledError
+
     async def _download_mode_items(
         self,
         mode: str,
@@ -525,10 +539,12 @@ class UserDownloader(BaseDownloader):
                 "aweme_id": aweme_id,
             }
 
-        download_results = await self.queue_manager.download_batch(_process_aweme, deduped_items)
-
-        if db_batch:
-            await self.database.add_aweme_batch(db_batch)
+        try:
+            download_results = await self.queue_manager.download_batch(_process_aweme, deduped_items)
+        finally:
+            # 队列取消也保留已经落盘的作品和规格。
+            if db_batch:
+                await self._flush_completed_awemes(db_batch)
 
         # download_batch 按 items 顺序回结果，异常条目只剩异常对象，靠 zip 找回 id。
         for item, entry in zip(deduped_items, download_results):
