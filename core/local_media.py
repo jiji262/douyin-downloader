@@ -1,12 +1,14 @@
 """每个抖音下载任务重新扫描当前保存目录，只认非空主媒体。"""
 
 import json
+import os
 import re
 import stat
 import sys
+import time
 import unicodedata
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Iterator, Optional
 
 from utils.legacy_names import LegacyNameIndex
 from utils.logger import setup_logger
@@ -68,9 +70,14 @@ def _nonempty_file(path: Path) -> bool:
         return False
 
 
-def _is_primary(path: Path) -> bool:
-    suffix = path.suffix.lower()
-    stem = path.stem.lower()
+def _is_primary_entry(entry: os.DirEntry) -> bool:
+    name = entry.name.lower()
+    stem, dot, extension = name.rpartition(".")
+    suffix = dot + extension
+    if suffix not in _MEDIA or not stem:
+        return False
+    if name.startswith(".") and Path(name).suffix != suffix:
+        return False
     role = stem.rsplit("_", 1)[-1]
     if suffix in _IMAGES and role in {"cover", "avatar"}:
         return False
@@ -78,7 +85,29 @@ def _is_primary(path: Path) -> bool:
         return False
     if suffix == ".mov" and not re.search(r"_live_\d+$", stem):
         return False
-    return suffix in _MEDIA and _nonempty_file(path)
+    info = entry.stat()
+    return stat.S_ISREG(info.st_mode) and info.st_size > 0
+
+
+def _scan_entries(entries, pending):
+    for entry in entries:
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                pending.append(entry.path)
+            elif _is_primary_entry(entry):
+                yield Path(entry.path)
+        except OSError:
+            continue
+
+
+def _primary_files(root: Path) -> Iterator[Path]:
+    pending = [os.fspath(root)]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                yield from _scan_entries(entries, pending)
+        except OSError:
+            continue
 
 
 class LocalMediaIndex:
@@ -89,11 +118,12 @@ class LocalMediaIndex:
 
     @classmethod
     def scan(cls, root: Path, *, index_targets: bool):
+        started = time.perf_counter()
+        media_files = 0
         index = cls()
         owners = {}
-        for path in root.rglob("*"):
-            if not _is_primary(path):
-                continue
+        for path in _primary_files(root):
+            media_files += 1
             rel = _path_key(path.relative_to(root))
             if index_targets:
                 index._index_gallery(path)
@@ -115,6 +145,11 @@ class LocalMediaIndex:
             if folder and len(rel.parts) >= 3 and not _FULL_ID_SUFFIX.search(rel.stem):
                 index.ids.add(folder.group(1))
             index.legacy_names.add(rel.stem)
+        logger.info(
+            "local_media_scan elapsed_ms=%d media_files=%d",
+            (time.perf_counter() - started) * 1000,
+            media_files,
+        )
         return index
 
     def _index_gallery(self, path: Path) -> None:

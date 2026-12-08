@@ -290,3 +290,35 @@ async def test_same_name_without_identity_does_not_backfill_another_works_commen
     assert result.skipped == 1
     downloader._save_comments.assert_not_awaited()
     assert comment.read_bytes() == b'{"complete": false}'
+
+
+def test_scan_counts_nonempty_media_and_reports_duration_without_paths(tmp_path, caplog):
+    from core.local_media import LocalMediaIndex, logger
+
+    root = tmp_path / "private-library"
+    _write(root / "dir" / "7504479745674743040.mp4")
+    _write(root / "dir" / "7504479745674743041.mp4", data=b"")
+    _write(root / "dir" / "7504479745674743042_cover.jpg")
+    logger.addHandler(caplog.handler)
+    try:
+        assert LocalMediaIndex.scan(root, index_targets=False).ids == {"7504479745674743040"}
+    finally:
+        logger.removeHandler(caplog.handler)
+    assert re.search(r"local_media_scan .*elapsed_ms=\d+.*media_files=1\b", caplog.text)
+    assert str(root) not in caplog.text
+
+
+def test_scan_follows_media_links_without_descending_linked_directories(tmp_path):
+    from core.local_media import LocalMediaIndex
+
+    root = tmp_path / "library"
+    root.mkdir()
+    source = _write(tmp_path / "other" / "7504479745674743041.mp4")
+    try:
+        (root / "7504479745674743040.mp4").symlink_to(source)
+        (root / "external").symlink_to(source.parent, target_is_directory=True)
+        (root / "loop").symlink_to(root, target_is_directory=True)
+        (root / "7504479745674743042.mp4").symlink_to(tmp_path / "missing")
+    except OSError:
+        pytest.skip("当前环境无法创建符号链接")
+    assert LocalMediaIndex.scan(root, index_targets=True).ids == {"7504479745674743040"}

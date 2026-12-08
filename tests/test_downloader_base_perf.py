@@ -21,6 +21,7 @@ from auth import CookieManager
 from config import ConfigLoader
 from control import QueueManager, RateLimiter, RetryHandler
 from core.api_client import DouyinAPIClient
+from core.local_media import LocalMediaIndex
 from core.video_downloader import VideoDownloader
 from storage import FileManager
 
@@ -183,15 +184,14 @@ async def test_local_index_scans_once_per_downloader_instance(tmp_path, monkeypa
     downloader_a, api_a = _build_downloader(tmp_path)
     downloader_b, api_b = _build_downloader(tmp_path)
     scan_count = 0
-    path_type = type(tmp_path)
-    original_rglob = path_type.rglob
+    original_scan = LocalMediaIndex.scan
 
-    def _counting_rglob(path, pattern):
+    def counting_scan(root, *, index_targets):
         nonlocal scan_count
         scan_count += 1
-        return original_rglob(path, pattern)
+        return original_scan(root, index_targets=index_targets)
 
-    monkeypatch.setattr(path_type, "rglob", _counting_rglob)
+    monkeypatch.setattr(LocalMediaIndex, "scan", staticmethod(counting_scan))
     assert downloader_a._is_locally_downloaded("7346971177114611001") is True
     assert downloader_a._is_locally_downloaded("7346971177114611001") is True
     assert downloader_b._is_locally_downloaded("7346971177114611001") is True
@@ -243,7 +243,7 @@ async def test_mark_before_index_build_stays_within_current_job(tmp_path):
 
 @pytest.mark.asyncio
 async def test_should_download_builds_index_off_event_loop(tmp_path):
-    """首次建索引是同步 rglob + stat 重活；在大库/慢盘上会把事件循环
+    """首次建索引是同步遍历目录、读取文件状态；在大库/慢盘上会把事件循环
     冻住几十秒，桌面端看门狗（连续两次 /health 失联）会直接强杀后台
     服务、丢掉运行中的 job。判重必须把建索引放进工作线程。"""
     downloader, api = _build_downloader(tmp_path)
