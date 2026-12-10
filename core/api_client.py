@@ -435,6 +435,12 @@ class DouyinAPIClient:
             # aweme_detail is null without a filter reason — no retry needed
             break
 
+        # 最后兜底：网页详情对部分作品（AI 创作、风控标记、日常等）会稳定返回
+        # 200 + 空包，换 aid / 去掉 verifyFp 都无效；App 接口通常仍能取到详情。
+        detail = await self._fetch_story_detail(aweme_id)
+        if detail:
+            return detail
+
         return None
 
     async def _fetch_story_detail(
