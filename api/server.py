@@ -56,4 +56,6 @@ if frontend_dist and frontend_dist.exists():
 
 
 if __name__ == "__main__":
-    uvicorn.run("api.server:app", host="127.0.0.1", port=23851, reload=True)
+    # 端口可通过环境变量覆盖（前端 Vite 代理读同一个变量 VITE_API_PORT）
+    _port = int(os.environ.get("VITE_API_PORT") or os.environ.get("DOUYIN_API_PORT") or 23851)
+    uvicorn.run("api.server:app", host="127.0.0.1", port=_port, reload=True)
