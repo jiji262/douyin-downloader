@@ -6,10 +6,19 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
 import aiohttp
+from yarl import URL
+
 from auth import MsTokenManager
 from utils.cookie_utils import sanitize_cookies
 from utils.logger import setup_logger
+from utils.websign import VERIFY_FP_COOKIE_KEY, sign_web_url, uifid_from_cookies
 from utils.xbogus import XBogus
+
+# 抖音 ArgusSecurityPlugin 门禁的确定性拒绝标记。带了这个标记的 403 不是限流，
+# 重试 / 换 cookie / 重新登录都不会自愈，直接放弃并给出可操作的提示。
+ARGUS_REJECTION_MARKER = "ArgusSecurityPlugin"
+# 网页端对「日常」作品恒定返回的过滤原因，只有 App 接口给详情。
+STORY_FILTER_REASON = "story_25_filter"
 
 try:
     from utils.abogus import ABogus, BrowserFingerprintGenerator
@@ -81,6 +90,18 @@ class DouyinAPIClient:
         self._abogus_enabled = (
             ABogus is not None and BrowserFingerprintGenerator is not None
         )
+        # 门禁端点（aweme/detail、aweme/post、mix、music、collect…）要的
+        # x-secsdk-web-signature 材料：uifid 取自 cookie，缺了就签不出来。
+        self._websign_uifid = uifid_from_cookies(self.cookies)
+        self._websign_verify_fp = str(
+            self.cookies.get(VERIFY_FP_COOKIE_KEY) or ""
+        ).strip()
+        # 失败分类，供下载器给出可操作提示：
+        # uifid_missing = cookie 缺 UIFID_TEMP/UIFID；
+        # websign_rejected = 带了签名仍被拒（抖音已轮换盐，纯 Python 直连失效）。
+        self.uifid_missing = False
+        self.websign_rejected = False
+        self._websign_hint_logged = False
 
     async def __aenter__(self) -> "DouyinAPIClient":
         await self._ensure_session()
@@ -193,21 +214,42 @@ class DouyinAPIClient:
 
         for attempt in range(max_retries):
             signed_url, ua = self.build_signed_path(path, params)
+            request_headers = {**self.headers, "User-Agent": ua}
+            request_url: Any = signed_url
+            websigned = False
+            if self._websign_uifid:
+                # 签名参数必须接在查询串最末尾、uifid 必须放请求头，
+                # 只放一边都会 403（2026-11 实测）。
+                signed_url = sign_web_url(
+                    signed_url,
+                    uifid=self._websign_uifid,
+                    verify_fp=self._websign_verify_fp,
+                )
+                request_headers["uifid"] = self._websign_uifid
+                # 必须原样发送：交给 aiohttp 重新编码会把签名弄失效。
+                request_url = URL(signed_url, encoded=True)
+                websigned = True
             try:
                 async with self._session.get(
-                    signed_url,
-                    headers={**self.headers, "User-Agent": ua},
+                    request_url,
+                    headers=request_headers,
                     proxy=self.proxy or None,
                 ) as response:
                     if response.status == 200:
                         data = await response.json(content_type=None)
                         return data if isinstance(data, dict) else {}
+                    body_prefix = await self._read_body_prefix(response)
+                    if response.status == 403 and ARGUS_REJECTION_MARKER in body_prefix:
+                        # 确定性拒绝，重试只会加速触发验证码。
+                        self._note_argus_rejection(path, body_prefix, websigned)
+                        return {}
                     if response.status < 500 and response.status != 429:
                         log_fn = logger.debug if suppress_error else logger.error
                         log_fn(
-                            "Request failed: path=%s, status=%s",
+                            "Request failed: path=%s, status=%s, body=%s",
                             path,
                             response.status,
+                            body_prefix.strip()[:80],
                         )
                         return {}
                     last_exc = RuntimeError(
@@ -227,6 +269,40 @@ class DouyinAPIClient:
         log_fn = logger.debug if suppress_error else logger.error
         log_fn("Request failed after %d attempts: path=%s, error=%s", max_retries, path, last_exc)
         return {}
+
+    @staticmethod
+    async def _read_body_prefix(
+        response: aiohttp.ClientResponse, limit: int = 160
+    ) -> str:
+        """非 200 响应体前若干字节，只用于判定 Argus 门禁与写日志。"""
+        try:
+            raw = await response.content.read(limit)
+        except Exception:
+            return ""
+        return raw.decode("utf-8", "replace")
+
+    def _note_argus_rejection(
+        self, path: str, body_prefix: str, websigned: bool
+    ) -> None:
+        body = body_prefix.strip()
+        if websigned:
+            self.websign_rejected = True
+            hint = (
+                "抖音拒绝了当前网页签名（x-secsdk 盐可能已被轮换），"
+                "纯 Python 直连暂时失效：请更新 utils/websign.py 的 SECSDK_SALT，"
+                "或改用桌面版下载。"
+            )
+        else:
+            self.uifid_missing = True
+            hint = (
+                "cookie 缺少 UIFID_TEMP / UIFID，无法生成门禁签名："
+                "请重新抓取 cookie（登录 www.douyin.com 后导出，须包含 UIFID_TEMP）。"
+            )
+        if not self._websign_hint_logged:
+            self._websign_hint_logged = True
+            logger.error("抖音门禁拦截 path=%s body=%s\n%s", path, body, hint)
+        else:
+            logger.debug("抖音门禁拦截 path=%s body=%s", path, body)
 
     @staticmethod
     def _normalize_paged_response(
@@ -335,12 +411,24 @@ class DouyinAPIClient:
             # API returned data but aweme_detail is null — check if content was
             # filtered (e.g. filter_reason="images_base" for note/gallery).
             filter_info = data.get("filter_detail")
-            if isinstance(filter_info, dict) and filter_info.get("filter_reason"):
+            filter_reason = (
+                str(filter_info.get("filter_reason") or "")
+                if isinstance(filter_info, dict)
+                else ""
+            )
+            if filter_reason == STORY_FILTER_REASON:
+                # 日常作品：网页端换 aid 也只回这个过滤原因（游客/登录态都一样），
+                # 只有 App 接口给详情，走匿名设备 + X-Gorgon 兜底。
+                detail = await self._fetch_story_detail(aweme_id)
+                if detail:
+                    return detail
+                continue
+            if filter_reason:
                 logger.info(
                     "Aweme %s filtered with aid=%s (reason=%s), retrying",
                     aweme_id,
                     aid,
-                    filter_info["filter_reason"],
+                    filter_reason,
                 )
                 continue
 
@@ -348,6 +436,24 @@ class DouyinAPIClient:
             break
 
         return None
+
+    async def _fetch_story_detail(
+        self, aweme_id: str
+    ) -> Optional[Dict[str, Any]]:
+        """日常作品的 App 接口兜底；失败一律回 None，不影响主流程。"""
+        try:
+            # 延迟导入：core.douyin_mobile 只依赖 utils，避免模块级循环引用。
+            import core.douyin_mobile as douyin_mobile
+
+            detail = await douyin_mobile.fetch_story_detail(
+                aweme_id, proxy=self.proxy
+            )
+        except Exception as exc:
+            logger.debug("App 详情兜底失败 aweme=%s: %s", aweme_id, exc)
+            return None
+        if detail:
+            logger.info("Aweme %s 经 App 接口兜底取回详情", aweme_id)
+        return detail
 
     async def get_user_post(
         self, sec_uid: str, max_cursor: int = 0, count: int = 20

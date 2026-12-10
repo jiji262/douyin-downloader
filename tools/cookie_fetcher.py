@@ -13,7 +13,10 @@ from utils.cookie_utils import parse_cookie_header, sanitize_cookies
 DEFAULT_URL = "https://www.douyin.com/"
 DEFAULT_OUTPUT = Path("config/cookies.json")
 REQUIRED_KEYS = {"msToken", "ttwid", "odin_tt", "passport_csrf_token"}
-SUGGESTED_KEYS = REQUIRED_KEYS | {"sid_guard", "sessionid", "sid_tt"}
+# 门禁签名必需：UIFID_TEMP（优先）/ UIFID，以及 verifyFp 用的 s_v_web_id。
+# 缺了它们 aweme/detail 等接口会 403 Blocked by ArgusSecurityPlugin。
+SIGN_KEYS = {"UIFID_TEMP", "UIFID", "s_v_web_id"}
+SUGGESTED_KEYS = REQUIRED_KEYS | SIGN_KEYS | {"sid_guard", "sessionid", "sid_tt"}
 DEFAULT_AUXILIARY_KEYS = {
     "_waftokenid",
     "s_v_web_id",
