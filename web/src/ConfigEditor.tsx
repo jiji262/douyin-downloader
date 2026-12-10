@@ -409,9 +409,22 @@ export default function ConfigEditor() {
                     try {
                       const res = await axios.get('/api/config/fetch_cookie');
                       if (res.data?.data) {
-                        const newConfig = { ...config, ...res.data.data };
+                        const got = res.data.data as Record<string, string>;
+                        // Cookie 必须合并进 cookies 段，不能摊到配置根层
+                        const newConfig = {
+                          ...config,
+                          cookies: { ...(config.cookies || {}), ...got },
+                        };
                         setConfig(newConfig);
-                        alert('成功拉取并自动载入了 Cookie！记得最后点击顶部“全量保存配置”哦。');
+                        const miss: string[] = res.data.missing || [];
+                        const keyHint = miss.length
+                          ? `\n\n注意：以下字段未能捕获 —— ${miss.join('、')}`
+                          : '';
+                        alert(
+                          `成功获取 ${Object.keys(got).length} 个 Cookie 并已填充。` +
+                            keyHint +
+                            '\n\n记得最后点击顶部“全量保存配置”。'
+                        );
                       }
                     } catch (e: any) {
                       alert('获取失败: ' + (e.response?.data?.detail || e.message));

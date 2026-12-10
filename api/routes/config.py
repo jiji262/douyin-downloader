@@ -124,17 +124,29 @@ def fetch_cookie():
         raise HTTPException(status_code=500, detail=f"内部拉起错误: {str(e)}")
 
     if not stdout_data.strip():
-         raise HTTPException(status_code=400, detail="提取失败：扫码未完成即被关闭。")
-    
+         raise HTTPException(status_code=400, detail="提取失败：未捕获任何 Cookie（可能未完成扫码登录）。")
+
     # 从最后面开始找，防抖
     lines = stdout_data.strip().split('\n')
+    ACCEPT_KEYS = {"ttwid", "sessionid", "sid_guard", "sid_tt", "msToken", "passport_csrf_token", "UIFID", "UIFID_TEMP"}
     for line in reversed(lines):
-        if 'msToken' in line or '{' in line:
-            try:
-                res = json.loads(line)
-                if isinstance(res, dict) and "msToken" in res:
-                    return {"status": "success", "data": res}
-            except:
-                continue
+        line = line.strip()
+        if not line.startswith('{'):
+            continue
+        try:
+            res = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(res, dict) or not res:
+            continue
+        if res.keys() & ACCEPT_KEYS or len(res) >= 3:
+            # 告知前端缺了哪些关键字段，便于提示用户
+            missing = [
+                k for k in ("UIFID_TEMP", "UIFID", "s_v_web_id", "msToken", "ttwid")
+                if k not in res
+            ]
+            if not (res.get("UIFID_TEMP") or res.get("UIFID")):
+                missing.insert(0, "UIFID_TEMP/UIFID")
+            return {"status": "success", "data": res, "missing": sorted(set(missing))}
 
     raise HTTPException(status_code=500, detail=f"解析 Cookie 错误: {stdout_data}")
