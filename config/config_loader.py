@@ -241,7 +241,10 @@ class ConfigLoader:
         return sanitize_cookies(raw_data)
 
     def get_links(self) -> List[str]:
-        links = self.config.get("link", [])
+        links = self.config.get("link")
+        # YAML 中 `link:` 留空会解析成 None，这里必须归一成列表
+        if links is None:
+            return []
         if isinstance(links, str):
             links = [links]
         return [l for l in links if isinstance(l, str) and not l.strip().startswith('#')]

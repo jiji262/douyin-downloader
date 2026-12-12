@@ -143,9 +143,11 @@ async def main_async(args):
 
     if args.url:
         urls = args.url if isinstance(args.url, list) else [args.url]
+        existing_links = config.get('link') or []
         for url in urls:
-            if url not in config.get('link', []):
-                config.update(link=config.get('link', []) + [url])
+            if url not in existing_links:
+                existing_links = existing_links + [url]
+        config.update(link=existing_links)
 
     if args.path:
         config.update(path=args.path)

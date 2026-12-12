@@ -58,3 +58,6 @@ make_icon.py
 # Tooling workspace data
 .workbuddy/
 release_backup/
+dist_ship/
+dist_obf*/
+build_ship/
