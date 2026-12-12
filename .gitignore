@@ -57,3 +57,4 @@ make_icon.py
 
 # Tooling workspace data
 .workbuddy/
+release_backup/
