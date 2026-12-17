@@ -9,7 +9,7 @@ import pytest
 
 from control.queue_manager import QueueManager
 from core import item_reasons
-from core.api_client import DouyinAPIClient
+from core.api_client import DouyinAPIClient, FailedPayload
 from core.downloader_base import DownloadResult
 from core.user_downloader import UserDownloader
 from core.user_modes import post_strategy as post_strategy_module
@@ -818,6 +818,106 @@ def test_incomplete_reason_reaches_download_result(tmp_path, monkeypatch):
     assert mode_result.incomplete_reason == _TruncatedStrategy.incomplete_reason
     assert merged.incomplete_reason == _TruncatedStrategy.incomplete_reason
     assert merged.failed == 0
+
+
+class _NoDirectProfileAPI(_FakeAPIClient):
+    """资料接口直连一直回空 200(``get_user_info`` → ``None``)时剩下的两条路。"""
+
+    def __init__(self, *, page_profile=None, post_page=None):
+        super().__init__()
+        self._page_profile = page_profile
+        self._post_page = post_page
+
+    async def get_user_info(self, _sec_uid: str):
+        return None
+
+    async def get_user_info_via_page(self, _sec_uid: str):
+        if isinstance(self._page_profile, Exception):
+            raise self._page_profile
+        return self._page_profile
+
+    async def get_user_post(self, _sec_uid: str, max_cursor: int = 0, _count: int = 20):
+        self.user_post_calls.append(max_cursor)
+        if isinstance(self._post_page, Exception):
+            raise self._post_page
+        return _paged(self._post_page)
+
+
+def _post_page_by(sec_uid: str, nickname: str) -> Dict[str, Any]:
+    author = {"uid": "uid-1", "sec_uid": sec_uid, "nickname": nickname}
+    return {"status_code": 0, "aweme_list": [_make_aweme("111", author=author)], "has_more": 0}
+
+
+class _PageChannelDown(Exception):
+    page_bridge_code = "PAGE_LOAD_FAILED"
+
+
+class _CountingRateLimiter:
+    def __init__(self):
+        self.acquired = 0
+
+    async def acquire(self):
+        self.acquired += 1
+
+
+@pytest.mark.parametrize(
+    ("page_profile", "folder"),
+    [
+        ({"uid": "uid-1", "sec_uid": "sec_uid_x", "nickname": "资料里的昵称"}, "资料里的昵称"),
+        (None, "作品里的昵称"),
+        (_PageChannelDown(), "作品里的昵称"),
+    ],
+    ids=["page-channel", "list-author", "page-channel-down-then-list-author"],
+)
+def test_homepage_download_survives_an_empty_direct_profile(
+    tmp_path, monkeypatch, page_profile, folder
+):
+    """资料接口直连回空时主页照样能下,目录仍按作者昵称建。"""
+    api_client = _NoDirectProfileAPI(
+        page_profile=page_profile, post_page=_post_page_by("sec_uid_x", "作品里的昵称")
+    )
+    seen_authors: List[str] = []
+
+    async def _save(_self, _item, author_name, *_args, **_kwargs):
+        seen_authors.append(author_name)
+        return True
+
+    monkeypatch.setattr(UserDownloader, "_download_aweme_assets", _save)
+    downloader = _build_downloader(tmp_path, api_client, browser_enabled=False)
+    downloader.rate_limiter = _CountingRateLimiter()
+
+    result = asyncio.run(downloader.download({"sec_uid": "sec_uid_x"}))
+
+    assert result.success == 1
+    assert seen_authors == [folder]
+    # 多读的这一次作品列表也要先过限速器
+    assert downloader.rate_limiter.acquired == len(api_client.user_post_calls)
+
+
+@pytest.mark.parametrize(
+    ("post_page", "expected"),
+    [
+        # sec_uid 不对时抖音会回登录账号自己的作品,不能拿它的昵称建目录。
+        (_post_page_by("someone-else", "别人"), "抖音没有返回作者资料"),
+        ({"status_code": 0, "aweme_list": None}, "抖音没有返回作者资料"),
+        ({}, "抖音没有返回作者资料"),
+        (_PageChannelDown(), "PAGE_LOAD_FAILED"),
+        (
+            FailedPayload(FailedPayload.REJECTED, status=403, via_bridge=True),
+            "完成可能出现的安全验证",
+        ),
+    ],
+    ids=["other-author", "null-list", "empty-response", "page-channel-down", "rejected"],
+)
+def test_homepage_download_names_why_the_author_is_unknown(tmp_path, post_page, expected):
+    downloader = _build_downloader(
+        tmp_path, _NoDirectProfileAPI(post_page=post_page), browser_enabled=False
+    )
+
+    with pytest.raises(RuntimeError, match="获取用户信息失败") as failure:
+        asyncio.run(downloader.download({"sec_uid": "sec_uid_x"}))
+
+    assert expected in str(failure.value)
 
 
 class _PostThenFailingLikeAPI:

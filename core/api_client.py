@@ -329,20 +329,20 @@ def _log_api_response(
     path: str,
     attempt: int,
     max_retries: int,
-    body: bytes,
+    body: Optional[bytes],
     data: object,
     started: float,
 ) -> None:
     summary = _summarize_api_response(data)
     logger.info(
-        "Douyin API response: path=%s attempt=%d/%d http=200 duration_ms=%d bytes=%d "
+        "Douyin API response: path=%s attempt=%d/%d http=200 duration_ms=%d bytes=%s "
         "api_status=%s status_msg=%r item_key=%s item_count=%s has_more=%s cursor=%s "
         "login_tip=%s verify_page=%s keys=%s",
         path,
         attempt + 1,
         max_retries,
         _elapsed_ms(started),
-        len(body),
+        "-" if body is None else len(body),
         summary["api_status"],
         summary["status_msg"],
         summary["item_key"],
@@ -761,7 +761,9 @@ class DouyinAPIClient:
                 len(text),
             )
         payload = body if isinstance(body, dict) else {}
-        _log_api_response(path, 0, 1, text.encode("utf-8", "replace"), payload, started)
+        # 页面里已经解析成 JSON,原文不回传;记 0 会被看成「空响应」。
+        raw = None if isinstance(body, dict) else text.encode("utf-8", "replace")
+        _log_api_response(path, 0, 1, raw, payload, started)
         if _is_login_required(payload):
             raise LoginRequiredError(
                 int(payload.get("status_code") or 0),
@@ -786,8 +788,6 @@ class DouyinAPIClient:
         有 ``page_bridge`` 时交给 Electron 隐藏登录窗口发(页面 SDK 补
         uifid / timestamp / x-secsdk-web-signature),否则走 ``_request_json``
         并由 ``utils/websign.py`` 补同样的签名(需要 uifid cookie)。
-        经 bridge 的 403/429 不重试:Argus 拒绝是确定性的,重试只会
-        加速触发验证码。5xx 与反爬空 200 是瞬时的,与 aiohttp 路径同档重试。
         ``record_websign_rejection=False``:调用方还会换参数再试,由它自己决定记不记。
         """
         if self.page_bridge is None:
@@ -803,6 +803,24 @@ class DouyinAPIClient:
             if record_websign_rejection and getattr(result, "websign_rejected", False):
                 self.websign_rejected = True
             return result
+        return await self._request_json_via_page(
+            path, params, method=method, data=data, suppress_error=suppress_error
+        )
+
+    async def _request_json_via_page(
+        self,
+        path: str,
+        params: Dict[str, Any],
+        *,
+        method: str = "GET",
+        data: Optional[Dict[str, Any]] = None,
+        suppress_error: bool = False,
+    ) -> Dict[str, Any]:
+        """经 ``page_bridge`` 由登录窗口发出;调用方先确认它不为 ``None``。
+
+        403/429 不重试:Argus 拒绝是确定性的,重试只会加速触发验证码。5xx 与反爬
+        空 200 是瞬时的,与 aiohttp 路径同档重试。
+        """
         started = time.monotonic()
         logger.info(
             "Douyin API request via page bridge: path=%s method=%s param_keys=%s",
@@ -1380,6 +1398,20 @@ class DouyinAPIClient:
         if data:
             return data.get("user")
         return None
+
+    async def get_user_info_via_page(self, sec_uid: str) -> Optional[Dict[str, Any]]:
+        """同一份作者资料,改由登录窗口去取;没有页面通道(CLI)时返回 ``None``。
+
+        直连被回空 200 时(如登录信息失效),同一时刻页面里照样取得到。不并进
+        ``get_user_info``:开播监控每分钟、订阅页每位博主都会调它,并进去会让隐藏
+        窗口一直开着。只给「没有资料就下不了」的主页下载用。
+        """
+        if self.page_bridge is None:
+            return None
+        params = await self._default_query()
+        params.update({"sec_user_id": sec_uid})
+        data = await self._request_json_via_page("/aweme/v1/web/user/profile/other/", params)
+        return data.get("user") if data else None
 
     async def get_self_info(self) -> Optional[Dict[str, Any]]:
         """Fetch the logged-in user's own profile.
