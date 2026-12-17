@@ -4,7 +4,7 @@ import asyncio
 import sys
 import time
 from importlib.util import find_spec
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import aiofiles
 
@@ -13,7 +13,12 @@ from core.downloader_base import BaseDownloader, DownloadResult
 from core.homepage_screenshot import request_homepage_screenshot
 from core.metadata import build_author_home_url
 from core.user_mode_registry import UserModeRegistry
-from core.user_modes.base_strategy import PageRequestFailedError
+from core.user_modes.base_strategy import (
+    PAGE_SIZE,
+    PageRequestFailedError,
+    fetch_page_folding_bridge_failure,
+    page_failure_advice,
+)
 from core.user_modes.mix_routing import collection_directories
 from utils.logger import setup_logger
 
@@ -21,6 +26,10 @@ logger = setup_logger("UserDownloader")
 
 # 合集归属没确认时 post 整个跳过，任务卡片靠这句告诉用户普通作品一条没下。
 _POST_SKIPPED_NOTE = "合集归属未确认，普通作品已跳过"
+# 空 200 看不出原因：登录信息失效时会这样，也可能是当前网络被抖音拒绝，所以两种都要提。
+_AUTHOR_UNKNOWN_HINT = (
+    "抖音没有返回作者资料，请稍后重试；一直失败时可以重新登录抖音，或换个网络再试"
+)
 _BROWSER_DISABLED_REASON = "已在设置中关闭"
 # 打包版用 ``--exclude-module=playwright`` 裁掉了浏览器组件，用户装不上；源码
 # 运行（含 CLI）时 playwright 只是没装的可选依赖，装上就能用。两句话不能混。
@@ -261,19 +270,45 @@ class UserDownloader(BaseDownloader):
     async def _resolve_user_info_logged(self, sec_uid: str, modes: List[str]) -> Dict[str, Any]:
         started = time.monotonic()
         user_info = await self._resolve_user_info(sec_uid, modes)
+        failure = ""
+        if not user_info:
+            user_info, failure = await self._recover_user_info(sec_uid)
         if not user_info:
             logger.error(
                 "Failed to get user info: sec_uid=%s duration_ms=%s",
                 sec_uid,
                 int((time.monotonic() - started) * 1000),
             )
-            raise RuntimeError("获取用户信息失败，请检查 Cookie 是否有效或重新登录抖音")
+            raise RuntimeError(f"获取用户信息失败：{failure}")
         logger.info(
             "User info resolved: duration_ms=%s summary=%s",
             int((time.monotonic() - started) * 1000),
             _user_info_summary(user_info),
         )
         return user_info
+
+    async def _recover_user_info(self, sec_uid: str) -> Tuple[Optional[Dict[str, Any]], str]:
+        """资料接口直连拿不到时的两条退路；都不行则返回 ``(None, 原因)``。
+
+        主页下载只用资料里的昵称建目录，作品列表走的是另一条通道：直连一直被回空
+        200 时列表照样能读，不该因此一条都不下。
+        """
+        profile = await fetch_page_folding_bridge_failure(
+            self.api_client.get_user_info_via_page, sec_uid
+        )
+        if profile:
+            return profile, ""
+        await self.rate_limiter.acquire()
+        page = await fetch_page_folding_bridge_failure(
+            self.api_client.get_user_post, sec_uid, 0, PAGE_SIZE
+        )
+        for item in page.get("items") or []:
+            author = item.get("author") or {}
+            # sec_uid 不对时抖音会回登录账号自己的作品，不能拿它的昵称建目录。
+            if author.get("sec_uid") == sec_uid and author.get("nickname"):
+                return {key: author.get(key) for key in ("uid", "sec_uid", "nickname")}, ""
+        # 页面通道失败折成的空 payload 本身就是 raw，没有外面那层。
+        return None, page_failure_advice(page or {"raw": page}) or _AUTHOR_UNKNOWN_HINT
 
     async def _download_mode_logged(
         self,
@@ -540,7 +575,9 @@ class UserDownloader(BaseDownloader):
             }
 
         try:
-            download_results = await self.queue_manager.download_batch(_process_aweme, deduped_items)
+            download_results = await self.queue_manager.download_batch(
+                _process_aweme, deduped_items
+            )
         finally:
             # 队列取消也保留已经落盘的作品和规格。
             if db_batch:

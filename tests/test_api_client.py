@@ -1046,6 +1046,26 @@ async def test_methods_outside_bridge_whitelist_use_aiohttp():
     await client.close()
 
 
+async def test_user_info_via_page_goes_through_the_bridge_only():
+    """直连资料接口被回空 200 时的第二条路;没有页面通道(CLI)就没有这条路。"""
+    user = {"sec_uid": "sec-1", "nickname": "作者"}
+    bridge = _FakeBridge(_BridgeResult(200, {"status_code": 0, "user": user}))
+
+    async def _must_not_run(*_a, **_k):
+        raise AssertionError("second channel must not fall back to aiohttp")
+
+    for client, expected in (
+        (DouyinAPIClient({"msToken": "t"}, page_bridge=bridge), user),
+        (DouyinAPIClient({"msToken": "t"}), None),
+    ):
+        client._request_json = _must_not_run
+        assert await client.get_user_info_via_page("sec-1") == expected
+        await client.close()
+
+    assert [call["path"] for call in bridge.calls] == ["/aweme/v1/web/user/profile/other/"]
+    assert bridge.calls[0]["params"]["sec_user_id"] == "sec-1"
+
+
 async def test_gated_fallback_keeps_suppress_error_for_video_detail():
     """无 bridge(CLI)时 get_video_detail 仍要把 suppress_error 透传给 aiohttp 路径。"""
     client = DouyinAPIClient({"msToken": "t"})
@@ -1119,6 +1139,18 @@ async def test_bridge_non_json_200_logs_warning_and_returns_empty(caplog, monkey
     assert page["raw"] == {}
     assert page["items"] == []
     assert "Non-JSON 200 response via page bridge" in caplog.text
+    await client.close()
+
+
+async def test_bridge_json_response_is_not_logged_as_zero_bytes(caplog, monkeypatch):
+    """页面通道交回的是解析好的 JSON,没有原始长度;写成 0 会被看成「空响应」。"""
+    monkeypatch.setattr(logging.getLogger("APIClient"), "propagate", True)
+    bridge = _FakeBridge(_BridgeResult(200, {"status_code": 0, "aweme_list": None}))
+    client = DouyinAPIClient({"msToken": "t"}, page_bridge=bridge)
+    with caplog.at_level("INFO", logger="APIClient"):
+        await client.get_user_post("sec-1")
+    line = next(r.getMessage() for r in caplog.records if "http=200" in r.getMessage())
+    assert " bytes=- " in line
     await client.close()
 
 
