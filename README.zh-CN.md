@@ -107,7 +107,7 @@ python -m tools.cookie_fetcher --config config.yml
 link:
   - https://www.douyin.com/user/YOUR_SEC_UID
 path: ./Downloaded/
-mode: [post]             # post(作品), like(喜欢), mix(合集), music(音乐)
+mode: [post]             # post(作品), like(喜欢), mix(合集)；music 已随抖音下线作者音乐列表而停用
 number:
   post: 10               # 0 表示不限数量
 increase:
@@ -144,7 +144,7 @@ douyin-dl -c config.yml -u "https://www.douyin.com/user/..."
 | `increase.post` | 增量下载开关；`true` 跳过已下载作品，`false` 重新下载并覆盖 |
 | `redownload_missing_files` | 默认 `true`：文件缺失时自动补下；设为 `false` 则数据库有记录即跳过 |
 
-> **提示：** 增量下载会智能比对磁盘上的主媒体文件，无需清空数据库即可实现断点续传与补充下载。`like`、`mix`、`music` 同样支持对应的增量与数量设置。
+> **提示：** 增量下载会智能比对磁盘上的主媒体文件，无需清空数据库即可实现断点续传与补充下载。`like`、`mix` 同样支持对应的增量与数量设置。
 
 <details>
 <summary>更多命令行功能（热搜、搜索、REST 服务等）</summary>

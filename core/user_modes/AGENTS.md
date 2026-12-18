@@ -4,7 +4,7 @@
 # user_modes
 
 ## Purpose
-Strategy pattern implementations for user download modes. Each strategy defines how to collect and filter content for a specific mode (posts, likes, mixes, music). Auto-discovered by `UserModeRegistry`.
+Strategy pattern implementations for user download modes. Each strategy defines how to collect and filter content for a specific mode (posts, likes, mixes; `music` is retired). Auto-discovered by `UserModeRegistry`.
 
 ## Key Files
 
@@ -15,14 +15,14 @@ Strategy pattern implementations for user download modes. Each strategy defines 
 | `post_strategy.py` | Downloads a user's published posts (`mode_name="post"`) |
 | `like_strategy.py` | Downloads a user's liked videos (`mode_name="like"`) |
 | `mix_strategy.py` | Downloads a user's mixes/collections (`mode_name="mix"`) — expands metadata items to aweme lists |
-| `music_strategy.py` | Downloads a user's music-related content (`mode_name="music"`) — expands metadata items |
+| `music_strategy.py` | Retired `mode_name="music"`: Douyin removed the creator music list (`music/list` 404s since 2026-12-18), so it raises `PageRequestFailedError(MUSIC_MODE_REMOVED_MESSAGE)` without any request |
 
 ## For AI Agents
 
 ### Working In This Directory
 - Each strategy sets `mode_name` and `api_method_name` class attributes
 - `BaseUserModeStrategy._collect_paged_aweme()` handles cursor-based pagination with stall detection
-- Mix and music strategies override `collect_items()` to use `_expand_metadata_items()` for two-level fetching
+- Mix and collect-mix strategies override `collect_items()` to use `_expand_metadata_items()` for two-level fetching
 - `apply_filters()` chains time-range filtering and count limiting from config
 - The `number` and `increase` config sections control per-mode limits and incremental behavior
 - New modes: create a new `*_strategy.py` with a class inheriting `BaseUserModeStrategy`, set `mode_name` and `api_method_name`, and it will be auto-discovered
@@ -33,7 +33,7 @@ Strategy pattern implementations for user download modes. Each strategy defines 
 ### Common Patterns
 - Strategy pattern: each mode is a pluggable strategy class
 - Registry auto-discovery: `UserModeRegistry` scans this directory for `BaseUserModeStrategy` subclasses
-- Two-level fetching: metadata items → expanded aweme lists (mix/music strategies)
+- Two-level fetching: metadata items → expanded aweme lists (mix/collect-mix strategies)
 - Page normalization: `_normalize_page_data()` handles both `items` and `aweme_list` API response formats
 
 ## Dependencies

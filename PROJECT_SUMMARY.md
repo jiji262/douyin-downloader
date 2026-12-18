@@ -31,8 +31,8 @@
 
 - 用户点赞下载（`mode: [like]`）
 - 用户合集下载（`mode: [mix]`）与单合集链接（`/collection/{mix_id}`、`/mix/{mix_id}`）
-- 用户音乐模式下载（`mode: [music]`）与单音乐链接（`/music/{music_id}`）
-- `number.like` / `number.mix` / `number.music` 与各模式的磁盘增量开关生效
+- 单音乐链接（`/music/{music_id}`）；用户音乐模式（`mode: [music]`）已随抖音下线作者音乐列表停用（2026-12-18 起该接口回 404）
+- `number.like` / `number.mix` 与各模式的磁盘增量开关生效
 - `number.allmix` / `increase.allmix` 兼容保留，并在加载时归一化到 `mix`
 
 

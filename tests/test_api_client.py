@@ -557,27 +557,22 @@ async def test_user_mode_endpoints_use_shared_paged_normalization(monkeypatch):
 
     like_data = await client.get_user_like("sec-1", max_cursor=0, count=20)
     mix_data = await client.get_user_mix("sec-1", max_cursor=0, count=20)
-    music_data = await client.get_user_music("sec-1", max_cursor=0, count=20)
 
     assert [path for path, _params in called_requests] == [
         "/aweme/v1/web/aweme/favorite/",
         "/aweme/v1/web/mix/list/",
         # 合集的第二个来源，见 get_user_mix 的文档串。
         "/aweme/v1/web/series/list/",
-        "/aweme/v1/web/music/list/",
     ]
     mix_params = called_requests[1][1]
-    music_params = called_requests[3][1]
     for forbidden_key in (
         "show_live_replay_strategy",
         "need_time_list",
         "time_list_query",
     ):
         assert forbidden_key not in mix_params
-        assert forbidden_key not in music_params
     assert like_data["items"] == []
     assert mix_data["items"] == []
-    assert music_data["items"] == []
 
 
 @pytest.mark.asyncio
@@ -981,7 +976,6 @@ _GATED_CALLS = [
     ("get_user_post", ("sec-1",), "/aweme/v1/web/aweme/post/", "GET"),
     ("get_user_mix", ("sec-1",), "/aweme/v1/web/mix/list/", "GET"),
     ("get_user_series", ("sec-1",), "/aweme/v1/web/series/list/", "GET"),
-    ("get_user_music", ("sec-1",), "/aweme/v1/web/music/list/", "GET"),
     ("get_mix_detail", ("mix-1",), "/aweme/v1/web/mix/detail/", "GET"),
     ("get_music_detail", ("music-1",), "/aweme/v1/web/music/detail/", "GET"),
     ("get_music_aweme", ("music-1",), "/aweme/v1/web/music/aweme/", "GET"),

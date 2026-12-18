@@ -20,6 +20,7 @@ from core.user_modes.base_strategy import (
     page_failure_advice,
 )
 from core.user_modes.mix_routing import collection_directories
+from core.user_modes.music_strategy import MUSIC_MODE_REMOVED_MESSAGE, MusicUserModeStrategy
 from utils.logger import setup_logger
 
 logger = setup_logger("UserDownloader")
@@ -68,6 +69,9 @@ class UserDownloader(BaseDownloader):
         modes = self._configured_modes()
         if not self._validate_mode_scope(sec_uid, modes):
             return DownloadResult()
+        if set(modes) == {MusicUserModeStrategy.mode_name}:
+            # 只勾了已下线的音乐模式：不取作者资料、不截主页图，直接给出下线说明。
+            raise PageRequestFailedError(MUSIC_MODE_REMOVED_MESSAGE)
 
         sec_uid = await self._resolve_self_alias(sec_uid, modes)
 

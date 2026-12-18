@@ -3,11 +3,12 @@ import asyncio
 import pytest
 
 from core.user_modes import post_strategy as post_strategy_module
+from core.user_modes.base_strategy import PageRequestFailedError
 from core.user_modes.collect_mix_strategy import CollectMixUserModeStrategy
 from core.user_modes.collect_strategy import CollectUserModeStrategy
 from core.user_modes.like_strategy import LikeUserModeStrategy
 from core.user_modes.mix_strategy import MixUserModeStrategy
-from core.user_modes.music_strategy import MusicUserModeStrategy
+from core.user_modes.music_strategy import MUSIC_MODE_REMOVED_MESSAGE, MusicUserModeStrategy
 from core.user_modes.post_strategy import PostUserModeStrategy
 
 
@@ -416,78 +417,33 @@ def test_mix_strategy_expansion_does_not_apply_number_limit_early():
     assert [item["aweme_id"] for item in items] == ["m-1", "m-2"]
 
 
-def test_music_strategy_filters_partial_aweme_items_without_metadata_inflation():
+def test_music_strategy_fails_with_fixed_message_without_calling_api():
+    """抖音 2026-12-18 下线了作者主页音乐列表：音乐模式不再请求，直接按固定文案失败。"""
+
     class _API:
-        async def get_user_music(self, _sec_uid, max_cursor=0, count=20):
-            return {
-                "items": [
-                    {"aweme_id": "222"},
-                    {"music_info": {"id": "music-only-meta"}},
-                ],
-                "has_more": False,
-                "max_cursor": 0,
-            }
+        def __init__(self):
+            self.calls = []
+
+        def __getattr__(self, name):
+            async def _record(*args, **kwargs):
+                self.calls.append(name)
+                return {"items": [], "has_more": False, "max_cursor": 0}
+
+            return _record
 
     class _Downloader:
         def __init__(self):
             self.api_client = _API()
             self.rate_limiter = _NoopRateLimiter()
             self.database = None
-            self.config = type(
-                "Cfg",
-                (),
-                {
-                    "get": lambda _self, key, default=None: {
-                        "number": {"music": 0},
-                        "increase": {"music": False},
-                    }.get(key, default)
-                },
-            )()
-            self._filter_by_time = lambda items: items
-            self._limit_count = lambda items, _mode: items
 
-    strategy = MusicUserModeStrategy(_Downloader())
-    items = asyncio.run(strategy.collect_items("sec_uid_x", {"uid": "uid-1"}))
-    assert items == [{"aweme_id": "222"}]
+    downloader = _Downloader()
+    strategy = MusicUserModeStrategy(downloader)
+    with pytest.raises(PageRequestFailedError) as excinfo:
+        asyncio.run(strategy.collect_items("sec_uid_x", {"uid": "uid-1"}))
 
-
-def test_music_strategy_expansion_does_not_apply_number_limit_early():
-    class _API:
-        async def get_user_music(self, _sec_uid, max_cursor=0, count=20):
-            return {
-                "items": [{"music_info": {"id": "music-1"}}],
-                "has_more": False,
-                "max_cursor": 0,
-            }
-
-        async def get_music_aweme(self, _music_id, cursor=0, count=20):
-            return {
-                "items": [{"aweme_id": "mu-1"}, {"aweme_id": "mu-2"}],
-                "has_more": False,
-                "max_cursor": 0,
-            }
-
-    class _Downloader:
-        def __init__(self):
-            self.api_client = _API()
-            self.rate_limiter = _NoopRateLimiter()
-            self.database = None
-            self.config = type(
-                "Cfg",
-                (),
-                {
-                    "get": lambda _self, key, default=None: {
-                        "number": {"music": 1},
-                        "increase": {"music": False},
-                    }.get(key, default)
-                },
-            )()
-            self._filter_by_time = lambda items: items
-            self._limit_count = lambda items, _mode: items
-
-    strategy = MusicUserModeStrategy(_Downloader())
-    items = asyncio.run(strategy.collect_items("sec_uid_x", {"uid": "uid-1"}))
-    assert [item["aweme_id"] for item in items] == ["mu-1", "mu-2"]
+    assert str(excinfo.value) == MUSIC_MODE_REMOVED_MESSAGE
+    assert downloader.api_client.calls == []
 
 
 def test_collect_strategy_expands_collect_folders_and_deduplicates_aweme():
