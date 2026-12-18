@@ -1,9 +1,13 @@
 import asyncio
 from typing import Any, Dict, List
 
+import pytest
+
 import core.user_modes.post_strategy as post_strategy_module
 from control.queue_manager import QueueManager
 from core.user_downloader import UserDownloader
+from core.user_modes.base_strategy import PageRequestFailedError
+from core.user_modes.music_strategy import MUSIC_MODE_REMOVED_MESSAGE
 from storage.file_manager import FileManager
 
 _UNSET = object()
@@ -79,14 +83,6 @@ class _FakeAPIClient:
     async def get_user_mix(self, _sec_uid: str, max_cursor: int = 0, count: int = 20):
         return {
             "items": [_make_aweme("444")],
-            "has_more": False,
-            "max_cursor": 0,
-            "status_code": 0,
-        }
-
-    async def get_user_music(self, _sec_uid: str, max_cursor: int = 0, count: int = 20):
-        return {
-            "items": [_make_aweme("555")],
             "has_more": False,
             "max_cursor": 0,
             "status_code": 0,
@@ -190,22 +186,51 @@ def test_user_downloader_keeps_target_author_identity_for_batch_paths(tmp_path, 
     assert captured_author_dirs == ["tester_target-sec-uid", "tester_target-sec-uid"]
 
 
-def test_user_downloader_supports_mix_and_music_modes(tmp_path, monkeypatch):
-    downloader = _build_downloader(tmp_path, mode=["mix", "music"])
-
+def _patch_download_ok(downloader, monkeypatch):
     async def _always_true(*_args, **_kwargs):
         return True
 
-    async def _download_ok(*_args, **_kwargs):
-        return True
-
     monkeypatch.setattr(downloader, "_should_download", _always_true)
-    monkeypatch.setattr(downloader, "_download_aweme_assets", _download_ok)
+    monkeypatch.setattr(downloader, "_download_aweme_assets", _always_true)
+
+
+def test_user_downloader_supports_mix_mode(tmp_path, monkeypatch):
+    downloader = _build_downloader(tmp_path, mode=["mix"])
+    _patch_download_ok(downloader, monkeypatch)
+
+    result = asyncio.run(downloader.download({"sec_uid": "sec_uid_x"}))
+
+    assert result.total == 1
+    assert result.success == 1
+
+
+def test_user_downloader_music_mode_retired_keeps_other_modes(tmp_path, monkeypatch):
+    """音乐模式已下线：同勾的作品照常下载，任务带上固定的下线说明。"""
+    downloader = _build_downloader(tmp_path, mode=["post", "music"])
+    _patch_download_ok(downloader, monkeypatch)
 
     result = asyncio.run(downloader.download({"sec_uid": "sec_uid_x"}))
 
     assert result.total == 2
     assert result.success == 2
+    assert result.incomplete_reason == MUSIC_MODE_REMOVED_MESSAGE
+
+
+def test_user_downloader_music_mode_only_fails_with_retired_message(tmp_path, monkeypatch):
+    """只勾音乐模式时任务失败并给出下线说明，而不是「成功 0 项」。
+
+    也不先取作者资料：否则资料取不到时报的是「获取用户信息失败」，下线说明被盖住。
+    """
+    api = _FakeAPIClient()
+    downloader = _build_downloader(tmp_path, mode=["music"], api_client=api)
+    _patch_download_ok(downloader, monkeypatch)
+
+    with pytest.raises(PageRequestFailedError) as excinfo:
+        asyncio.run(downloader.download({"sec_uid": "sec_uid_x"}))
+
+    assert str(excinfo.value) == MUSIC_MODE_REMOVED_MESSAGE
+    assert api.user_info_calls == []
+    assert api.self_info_calls == 0
 
 
 def test_user_downloader_resolves_self_alias_for_regular_modes(tmp_path, monkeypatch):

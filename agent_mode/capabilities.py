@@ -26,7 +26,6 @@ GATED_ENDPOINTS = frozenset(
         "/aweme/v1/web/mix/aweme/",
         "/aweme/v1/web/mix/listcollection/",
         "/aweme/v1/web/series/list/",
-        "/aweme/v1/web/music/list/",
         "/aweme/v1/web/music/detail/",
         "/aweme/v1/web/music/aweme/",
         "/aweme/v1/web/collects/list/",

@@ -108,7 +108,7 @@ Edit `config.yml` to specify your target creator profile URL or post URL:
 link:
   - https://www.douyin.com/user/YOUR_SEC_UID
 path: ./Downloaded/
-mode: [post]             # post(posts), like(likes), mix(collections), music(music)
+mode: [post]             # post(posts), like(likes), mix(collections); music is retired (Douyin removed the creator music list)
 number:
   post: 10               # 0 = unlimited
 increase:
@@ -145,7 +145,7 @@ Full settings and examples: **[config.example.yml](https://github.com/jiji262/do
 | `increase.post` | `true` skips downloaded items; `false` overwrites files in scope |
 | `redownload_missing_files` | `true` (default): download missing files again; `false`: skip if in database |
 
-> **Tip:** Incremental downloads check for non-empty primary media on disk. You do **not** need to clear the database to resume or backfill downloads. The same switch is available for `like`, `mix`, and `music`.
+> **Tip:** Incremental downloads check for non-empty primary media on disk. You do **not** need to clear the database to resume or backfill downloads. The same switch is available for `like` and `mix`.
 
 <details>
 <summary>More CLI commands (Hot search, keyword search, REST server)</summary>

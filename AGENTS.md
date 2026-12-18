@@ -3,7 +3,7 @@
 # douyin-downloader
 
 ## Purpose
-A Python-based Douyin (TikTok China) batch downloader that fetches videos, galleries, music, and user content. Supports multiple download modes (user posts, likes, mixes, music), concurrent downloads with rate limiting, cookie-based authentication, and optional Whisper transcription. CLI-driven with YAML configuration.
+A Python-based Douyin (TikTok China) batch downloader that fetches videos, galleries, music, and user content. Supports multiple download modes (user posts, likes, mixes), concurrent downloads with rate limiting, cookie-based authentication, and optional Whisper transcription. CLI-driven with YAML configuration.
 
 ## Key Files
 
@@ -54,12 +54,12 @@ A Python-based Douyin (TikTok China) batch downloader that fetches videos, galle
   - `control/__init__.py` — CLI doesn't export `ProgressReporter` classes (desktop UI only).
   - `core/retry_executor.py` — CLI retains an unwired legacy copy; the active desktop implementation depends on desktop-only platform routing and is not auto-synced.
   - `utils/proxy.py` — desktop-only policy for following the OS proxy when the app proxy setting is blank; CLI keeps explicit-only proxy semantics.
-  - `core/page_bridge.py` (desktop-only, absent here) — Douyin's `ArgusSecurityPlugin` 403s unsigned requests to `aweme/favorite`, `collects/*`, `aweme/listcollection`, `mix/listcollection` (since 2026-08), `mix/aweme` (since 2026-09-10), and `aweme/detail`, `aweme/post`, `mix/detail`, `mix/list`, `music/detail`, `music/aweme`, `music/list` (since 2026-09-14). Desktop signs them inside its hidden login window. The CLI always runs `DouyinAPIClient(page_bridge=None)`, so since 2026-11-28 `_request_json_gated` signs them in pure Python instead (`utils/websign.py`: `x-secsdk-web-signature` plus a `uifid` header; uifid comes from the `UIFID_TEMP` / `UIFID` cookie, which `tools/cookie_fetcher.py` keeps; the signed URL must be sent with `yarl.URL(..., encoded=True)`). Without a uifid cookie the request goes out unsigned and still 403s, and if Douyin changes the salt or the algorithm these downloads stop working in the CLI again. Shared files keep the bridge paths duck-typed (`page_bridge_code`) so they stay byte-identical — do not remove the gated routing here; desktop still needs it for the bridge.
+  - `core/page_bridge.py` (desktop-only, absent here) — Douyin's `ArgusSecurityPlugin` 403s unsigned requests to `aweme/favorite`, `collects/*`, `aweme/listcollection`, `mix/listcollection` (since 2026-08), `mix/aweme` (since 2026-09-10), and `aweme/detail`, `aweme/post`, `mix/detail`, `mix/list`, `music/detail`, `music/aweme` (since 2026-09-14; `music/list` was gated too until Douyin removed it — 404 since 2026-12-18). Desktop signs them inside its hidden login window. The CLI always runs `DouyinAPIClient(page_bridge=None)`, so since 2026-11-28 `_request_json_gated` signs them in pure Python instead (`utils/websign.py`: `x-secsdk-web-signature` plus a `uifid` header; uifid comes from the `UIFID_TEMP` / `UIFID` cookie, which `tools/cookie_fetcher.py` keeps; the signed URL must be sent with `yarl.URL(..., encoded=True)`). Without a uifid cookie the request goes out unsigned and still 403s, and if Douyin changes the salt or the algorithm these downloads stop working in the CLI again. Shared files keep the bridge paths duck-typed (`page_bridge_code`) so they stay byte-identical — do not remove the gated routing here; desktop still needs it for the bridge.
   - `mode: [post, mix]` depends on that signature (2026-11-28: `mix/list` / `series/list` answered
     `status_code=0` and posts downloaded). When `mix/list` is rejected (no uifid cookie, or the
     signature stops working), the collection scan hard-fails and `post` is deliberately skipped
     whenever collection membership is unconfirmed (members must not be misfiled as plain posts);
-    other selected modes such as `like` and `music` still run. This is an accepted trade-off of the
+    other selected modes such as `like` still run. This is an accepted trade-off of the
     shared routing, not a CLI bug — do not add a CLI-only branch to `core/user_downloader.py`
     or `core/user_modes/*`, it would break byte-identical sync. If it happens, use `mode: [post]`.
   - Comments in synced shared files may point to `docs/spec/*`, `docs/research/*` or `core/my_content_service.py`; those live in the desktop repo only.
