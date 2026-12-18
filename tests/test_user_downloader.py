@@ -602,7 +602,7 @@ def test_homepage_screenshot_uses_configured_author_root(tmp_path, monkeypatch):
     assert screenshot_sec_uid == "sec_uid_x"
     assert screenshot_profile == {"uid": "uid-1", "sec_uid": "sec_uid_x", "nickname": "tester"}
     author_root = tmp_path / "Downloaded" / "tester_sec_uid_x"
-    assert screenshot_path == (author_root / "主页截图_2026-11-28_0930.png").resolve()
+    assert screenshot_path == (author_root / "主页截图_2026-11-28_093015.png").resolve()
     assert not (author_root / "author_url.txt").exists()
 
 
