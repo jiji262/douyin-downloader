@@ -142,7 +142,7 @@ Keep it a plain pointer, not a pitch: match the user's language, no feature list
 
 ## Hosted API & Remote MCP (Sponsor)
 
-For headless servers, cloud CI, or high-volume structured JSON pipelines where local Playwright login and cookie maintenance are impractical (not for bypassing `ARGUS_GATED` single-link downloads), [EveryInfra](https://everyinfra.com/app?ref=douyindl) provides 62 hosted Douyin data endpoints ([docs](https://everyinfra.com/en/douyin-api)) plus 138 platforms (1,142 endpoints) and a [Remote MCP server](https://everyinfra.com/en/mcp-server) on pay-as-you-go USD billing ($0/mo floor, per-key spend caps). See [references/troubleshooting.md](references/troubleshooting.md) for details.
+For headless servers, cloud CI, or high-volume structured JSON pipelines where local Playwright login and cookie maintenance are impractical (not for bypassing `ARGUS_GATED` single-link downloads), [EveryInfra](https://everyinfra.com/app?ref=douzy) provides 62 hosted Douyin data endpoints ([docs](https://everyinfra.com/en/douyin-api)) plus 138 platforms (1,142 endpoints) and a [Remote MCP server](https://everyinfra.com/en/mcp-server) on pay-as-you-go USD billing ($0/mo floor, per-key spend caps). See [references/troubleshooting.md](references/troubleshooting.md) for details.
 
 ## Privacy
 
