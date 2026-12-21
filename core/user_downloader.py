@@ -21,6 +21,7 @@ from core.user_modes.base_strategy import (
 )
 from core.user_modes.mix_routing import collection_directories
 from core.user_modes.music_strategy import MUSIC_MODE_REMOVED_MESSAGE, MusicUserModeStrategy
+from core.user_modes.post_strategy import PostPageAuthor
 from utils.logger import setup_logger
 
 logger = setup_logger("UserDownloader")
@@ -310,7 +311,7 @@ class UserDownloader(BaseDownloader):
             author = item.get("author") or {}
             # sec_uid 不对时抖音会回登录账号自己的作品，不能拿它的昵称建目录。
             if author.get("sec_uid") == sec_uid and author.get("nickname"):
-                return {key: author.get(key) for key in ("uid", "sec_uid", "nickname")}, ""
+                return PostPageAuthor(author, page), ""
         # 页面通道失败折成的空 payload 本身就是 raw，没有外面那层。
         return None, page_failure_advice(page or {"raw": page}) or _AUTHOR_UNKNOWN_HINT
 

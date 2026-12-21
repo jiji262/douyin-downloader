@@ -890,7 +890,8 @@ def test_homepage_download_survives_an_empty_direct_profile(
 
     assert result.success == 1
     assert seen_authors == [folder]
-    # 多读的这一次作品列表也要先过限速器
+    # 取昵称时读过的第一页也要限速，下载时不再重复请求。
+    assert api_client.user_post_calls == [0]
     assert downloader.rate_limiter.acquired == len(api_client.user_post_calls)
 
 

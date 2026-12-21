@@ -54,6 +54,7 @@ _RISK_CONTROL_HTTP_STATUSES = frozenset({403, 429})
 _RETRY_DELAYS_SECONDS = (1, 2, 5)
 _MAX_ATTEMPTS = 3
 _SERVER_ERROR_MIN_STATUS = 500
+_OTHER_PROFILE_PATH = "/aweme/v1/web/user/profile/other/"
 
 # 上面说的限速 403 body 是空的或无关文本;Argus 门禁的 403 body 形如
 # ``Blocked by ArgusSecurityPlugin Uifid Not Found``——请求形状被确定性拒绝,重试 /
@@ -398,6 +399,8 @@ class DouyinAPIClient:
         cookies: Dict[str, str],
         proxy: Optional[str] = None,
         page_bridge: Optional[Any] = None,
+        *,
+        profile_cooldown: Optional[Any] = None,
     ):
         self.cookies = sanitize_cookies(cookies or {})
         self.proxy = str(proxy or "").strip()
@@ -406,6 +409,7 @@ class DouyinAPIClient:
         # ``await fetch(path, params, method=, data=)`` 返回带 http_status/body/text
         # 的对象,失败异常带 ``page_bridge_code``。
         self.page_bridge = page_bridge
+        self.profile_cooldown = profile_cooldown
         self._session: Optional[aiohttp.ClientSession] = None
         self._browser_post_aweme_items: Dict[str, Dict[str, Any]] = {}
         # 网页端回 story_25_filter、App 接口也没取到的作品 ID,供条目失败原因区分。
@@ -613,7 +617,14 @@ class DouyinAPIClient:
                 async with request(request_url, **request_kwargs) as response:
                     if response.status == 200:
                         body = await response.read()
+                        if path == _OTHER_PROFILE_PATH and self.profile_cooldown is not None:
+                            self.profile_cooldown.record(params["sec_user_id"], empty=not body)
                         if not body:
+                            # 桌面主页下载还有页面资料和作品列表，监控也会定时再查。
+                            # 同一路径连试三次只会把一次空响应放大到每位博主。
+                            if path == _OTHER_PROFILE_PATH and self.page_bridge is not None:
+                                logger.warning("Empty 200 response for %s; skipping retries", path)
+                                return {}
                             # Empty 200 response is a common anti-bot signal
                             # from Douyin. Retry with a fresh signature.
                             retry_status = (
@@ -833,6 +844,10 @@ class DouyinAPIClient:
             status = int(getattr(result, "http_status", 0) or 0)
             if not self._bridge_answer_is_transient(result, status):
                 break
+            if status == 200 and path == _OTHER_PROFILE_PATH:
+                # 页面资料也为空时直接交给主页下载从作品列表取作者。
+                logger.warning("Empty 200 response via page bridge for %s; skipping retries", path)
+                return {}
             logger.warning(
                 "Douyin API transient failure via page bridge: path=%s attempt=%d/%d status=%s",
                 path,
@@ -1387,7 +1402,7 @@ class DouyinAPIClient:
         params = await self._default_query()
         params.update({"sec_user_id": sec_uid})
 
-        data = await self._request_json("/aweme/v1/web/user/profile/other/", params)
+        data = await self._request_json(_OTHER_PROFILE_PATH, params)
         if data:
             return data.get("user")
         return None
@@ -1403,7 +1418,7 @@ class DouyinAPIClient:
             return None
         params = await self._default_query()
         params.update({"sec_user_id": sec_uid})
-        data = await self._request_json_via_page("/aweme/v1/web/user/profile/other/", params)
+        data = await self._request_json_via_page(_OTHER_PROFILE_PATH, params)
         return data.get("user") if data else None
 
     async def get_self_info(self) -> Optional[Dict[str, Any]]:

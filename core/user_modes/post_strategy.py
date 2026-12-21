@@ -60,6 +60,20 @@ def _log_page_response(
     )
 
 
+class PostPageAuthor(dict):
+    """从作品页取得的作者。页只跟随本次下载，不进入截图或存盘的资料字段。"""
+
+    def __init__(self, author: Dict[str, Any], page: Dict[str, Any]):
+        super().__init__((key, author.get(key)) for key in ("uid", "sec_uid", "nickname"))
+        self._page: Optional[Dict[str, Any]] = page
+
+    def take_first_page(self, sec_uid: str) -> Optional[Dict[str, Any]]:
+        if self["sec_uid"] != sec_uid:
+            return None
+        page, self._page = self._page, None
+        return page
+
+
 class PostUserModeStrategy(BaseUserModeStrategy):
     mode_name = "post"
     api_method_name = "get_user_post"
@@ -169,16 +183,20 @@ class PostUserModeStrategy(BaseUserModeStrategy):
         number_limit = int(self.downloader.config.get("number", {}).get(self.mode_name, 0) or 0)
         time_boundary = self._time_boundary_for_config()
         self.downloader._progress_update_step("拉取作品列表", "分页抓取中")
+        first_page = (
+            user_info.take_first_page(sec_uid) if isinstance(user_info, PostPageAuthor) else None
+        )
 
         while True:
             request_cursor = max_cursor
             page_number += 1
-            page_data = await self._request_post_page(
+            page_data = first_page or await self._request_post_page(
                 sec_uid,
                 request_cursor,
                 page_number=page_number,
                 collected_count=len(aweme_list),
             )
+            first_page = None
             if page_data is None:
                 self._hard_truncation = self._truncation_reason(
                     page_number, raw_items_seen, "请求超时"
