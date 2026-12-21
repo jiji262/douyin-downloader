@@ -34,6 +34,18 @@ def test_get_file_size_returns_0_for_missing(tmp_path):
     assert fm.get_file_size(tmp_path / "nope.mp4") == 0
 
 
+def test_init_creates_base_dir_unless_create_false(tmp_path):
+    # 默认照旧当场建目录（CLI 直接下载靠它尽早报错）；create=False 只记路径。
+    created = tmp_path / "created" / "Downloaded"
+    FileManager(str(created))
+    assert created.is_dir()
+
+    skipped = tmp_path / "Volumes" / "GL" / "1111"
+    fm = FileManager(str(skipped), create=False)
+    assert fm.base_path == skipped
+    assert not (tmp_path / "Volumes").exists()
+
+
 def test_get_save_path_creates_directories(tmp_path):
     fm = FileManager(str(tmp_path))
     path = fm.get_save_path(

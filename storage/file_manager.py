@@ -140,9 +140,12 @@ class FileManager:
     # 的 Literal、前端下拉三处保持一致）。
     _AUTHOR_DIR_STYLES = ("nickname", "sec_uid", "nickname_uid", "user_sec_uid")
 
-    def __init__(self, base_path: str = "./Downloaded"):
+    def __init__(self, base_path: str = "./Downloaded", *, create: bool = True):
+        """``create=False`` 只记路径不建目录：下载目录在没连上的外接盘上时，
+        常驻的 REST 服务不能因此起不来，等真正下载时再报错。"""
         self.base_path = Path(base_path)
-        self.base_path.mkdir(parents=True, exist_ok=True)
+        if create:
+            self.base_path.mkdir(parents=True, exist_ok=True)
 
     def get_author_dir(
         self,

@@ -62,6 +62,19 @@ def test_health_endpoint(tmp_path):
         assert resp.json() == {"status": "ok"}
 
 
+def test_health_endpoint_when_download_dir_unavailable(tmp_path):
+    # 外接盘没插：上级 GL 是普通文件，下载目录建不出来，服务仍要能启动。
+    blocker = tmp_path / "GL"
+    blocker.write_text("")
+    config = ConfigLoader(None)
+    config.update(path=str(blocker / "1111"))
+    app = build_app(config)
+
+    with TestClient(app) as client:
+        assert client.get("/api/v1/health").status_code == 200
+    assert app.state.deps.file_manager.base_path == blocker / "1111"
+
+
 def test_download_endpoint_creates_job(tmp_path, monkeypatch):
     config = ConfigLoader(None)
     config.update(path=str(tmp_path))

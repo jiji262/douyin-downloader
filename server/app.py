@@ -71,10 +71,23 @@ class _ServerDeps:
             # Trigger a load from disk so get_cookies() returns the persisted
             # session without requiring a fresh login on every app restart.
             self.cookie_manager.get_cookies()
-        self.file_manager = FileManager(config.get("path"))
+        self.file_manager = _startup_file_manager(config.get("path"))
         self.rate_limiter = RateLimiter(max_per_second=float(config.get("rate_limit", 2) or 2))
         self.retry_handler = RetryHandler(max_retries=int(config.get("retry_times", 3) or 3))
         self.queue_manager = QueueManager(max_workers=int(config.get("thread", 5) or 5))
+
+
+def _startup_file_manager(path: Any) -> FileManager:
+    """建启动期共享的 FileManager；下载目录建不出来时服务照常启动。
+
+    下载目录可能在没连上的外接盘或网络盘上（macOS 普通用户不能在 ``/Volumes`` 下
+    建目录）。常驻服务不能因此起不来：记一条警告，下载时由各条目建目录报错。
+    """
+    try:
+        return FileManager(path)
+    except OSError as exc:
+        logger.warning("Download directory unavailable at startup: path=%s error=%s", path, exc)
+        return FileManager(path, create=False)
 
 
 async def _execute_download(url: str, deps: "_ServerDeps") -> Dict[str, int]:
