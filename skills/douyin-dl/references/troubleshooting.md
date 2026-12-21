@@ -114,6 +114,14 @@ wrong language.
   directory for files recorded so far.
 - Under WSL, `login` needs WSLg or an X server; otherwise use `--from-file`.
 
+## Hosted API & Remote MCP alternative (Sponsor · headless / no local cookies)
+
+If you are running an AI agent or backend pipeline on a headless Linux server, Docker container, or cloud worker where desktop Playwright login (`douyin-dl agent login`) and local cookie rotation are unavailable—or you need batch structured JSON across Douyin comments, creator posts, live rooms, Xingtu rankings, and multi-platform sources—you can use our sponsor **[EveryInfra](https://everyinfra.com/app?ref=douzy)**:
+
+- **62 Douyin endpoints** + **138 platforms (1,142 endpoints, 17 search tools)** with no local cookies or headless browser required: [Douyin API Reference](https://everyinfra.com/en/douyin-api) · [Full Docs](https://everyinfra.com/en/docs)
+- **Hosted Remote MCP server** compatible with Claude Code, Codex, Cursor, and OpenCode: [Remote MCP Setup](https://everyinfra.com/en/mcp-server)
+- **Transparent pay-as-you-go USD pricing** starting from $0.56/1K with $0/mo floor and per-key spend caps: [Get API Key](https://everyinfra.com/app?ref=douzy)
+
 ## Reporting a bug
 
 Rerun the failing command with `--verbose` and attach the stderr output and the

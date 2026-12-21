@@ -25,6 +25,10 @@
     <td align="center" width="96"><a href="https://godouzy.com/"><img src="https://godouzy.com/douzy-mark.svg" alt="Douzy" width="64" /></a></td>
     <td><b><a href="https://godouzy.com/">Douzy Desktop</a></b><br>Saves media from Douyin, TikTok, YouTube, Telegram, and X to your computer. Paste a link, track progress, and organize saved media in one workspace.<br>Platform availability depends on enabled plugins or local components. Some batch and advanced features require activation.<br><b><a href="https://godouzy.com/#get">Download for Windows or macOS</a></b> · <a href="https://github.com/0X-42/douzy">GitHub project</a> · <a href="https://github.com/0X-42/douzy/releases/latest">Latest release and notes</a></td>
   </tr>
+  <tr>
+    <td align="center" width="96"><a href="https://everyinfra.com/app?ref=douzy"><img src="https://everyinfra.com/icon.svg" alt="EveryInfra" width="64" /></a></td>
+    <td><b><a href="https://everyinfra.com/app?ref=douzy">EveryInfra — Hosted Douyin &amp; 138-Platform Data API / Remote MCP</a></b><br>Structured JSON APIs for Douyin (62 endpoints: search, creator profiles, posts, comments, live rooms, hot boards, Xingtu rankings, and shop data) plus 138 platforms (1,142 endpoints, 17 search tools) and a Hosted Remote MCP server for Claude Code, Codex, Cursor, and OpenCode. No local cookies or headless browser setup required; transparent pay-as-you-go from $0.56/1K USD with $0/mo floor and per-key spend caps.<br><b><a href="https://everyinfra.com/app?ref=douzy">Get API Key</a></b> · <a href="https://everyinfra.com/en/douyin-api">Douyin API (62 endpoints)</a> · <a href="https://everyinfra.com/en/mcp-server">Remote MCP</a> · <a href="https://everyinfra.com/en/docs">Docs</a></td>
+  </tr>
 </table>
 
 <table>

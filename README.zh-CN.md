@@ -24,6 +24,10 @@
     <td align="center" width="96"><a href="https://godouzy.com/"><img src="https://godouzy.com/douzy-mark.svg" alt="Douzy" width="64" /></a></td>
     <td><b><a href="https://godouzy.com/">Douzy 桌面版</a></b><br>把抖音、TikTok、YouTube、Telegram 和 X 的内容保存到电脑。在同一个窗口里粘贴链接、查看任务进度、翻找已保存的作品档案。<br>各平台按需启用插件或本机组件，部分批量和高级功能需要激活。<br><b><a href="https://godouzy.com/#get">下载 Windows / macOS 版</a></b> · <a href="https://github.com/0X-42/douzy">GitHub 项目</a> · <a href="https://github.com/0X-42/douzy/releases/latest">最新版与发布说明</a></td>
   </tr>
+  <tr>
+    <td align="center" width="96"><a href="https://everyinfra.com/app?ref=douzy"><img src="https://everyinfra.com/icon.svg" alt="EveryInfra" width="64" /></a></td>
+    <td><b><a href="https://everyinfra.com/app?ref=douzy">EveryInfra — 托管抖音与 138 平台结构化数据 API / Remote MCP</a></b><br>面向服务端、批量抓取与 AI Agent 工作流的免维护云端数据接口：覆盖 62 个抖音结构化端点（搜索、博主主页、作品、评论、直播间、热榜、星图达人榜与电商数据）及全球 138 个平台（1,142 项数据能力、17 项搜索工具）与 Remote MCP（支持 Claude Code / Codex / Cursor / OpenCode），无需本地 Cookie 或无头浏览器；透明按量计费 $0.56/1K 美元起，$0 月费，支持单 Key 支出上限。<br><b><a href="https://everyinfra.com/app?ref=douzy">获取 API Key</a></b> · <a href="https://everyinfra.com/zh/douyin-api">抖音 API（62 个端点）</a> · <a href="https://everyinfra.com/en/mcp-server">Remote MCP</a> · <a href="https://everyinfra.com/zh/docs">接口文档</a></td>
+  </tr>
 </table>
 
 <table>
