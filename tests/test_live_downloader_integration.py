@@ -103,7 +103,8 @@ async def test_real_segments_registered_and_playable(tmp_path, folder):
 
 async def assert_saved_media(tmp_path):
     rows = [
-        json.loads(line) for line in (tmp_path / "download_manifest.jsonl").read_text().splitlines()
+        json.loads(line)
+        for line in (tmp_path / "download_manifest.jsonl").read_text(encoding="utf-8").splitlines()
     ]
     assert len({row["aweme_id"] for row in rows}) == 3
     for row in rows:

@@ -1,7 +1,9 @@
 """FFmpeg 连续采集、分段和有界停止。"""
 
 import asyncio
+import os
 import subprocess
+import sys
 import time
 from urllib.parse import urlsplit
 
@@ -142,6 +144,11 @@ async def _watch_remux(process, temporary):
 async def remux(binary, source, target):
     # 大分段转封装耗时与体积成正比，只在产物长时间不增长时判定卡死；不加 faststart，避免二次整文件改写。
     temporary = target.with_suffix(".pending.mp4")
+    # 静态 Linux FFmpeg 7.0.2 读取 TS 服务名时会加载宿主 glibc 的 gconv 缓存并崩溃。
+    # 仅隔离该二进制的字符集模块搜索，保留系统 FFmpeg 和其他子进程的环境。
+    env = None
+    if sys.platform == "linux" and os.path.basename(binary) == "ffmpeg-linux-x86_64-v7.0.2":
+        env = dict(os.environ, GCONV_PATH=os.devnull)
     process = await asyncio.create_subprocess_exec(
         binary,
         "-hide_banner",
@@ -158,6 +165,7 @@ async def remux(binary, source, target):
         "-c",
         "copy",
         str(temporary),
+        env=env,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
         creationflags=NO_WINDOW,

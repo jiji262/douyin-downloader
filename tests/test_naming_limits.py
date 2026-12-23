@@ -9,6 +9,7 @@ import pytest
 from storage import FileManager
 from tests.test_downloader_naming_templates import _build_downloader, _make_aweme
 from utils.naming import DEFAULT_FILE_TEMPLATE, render_template
+from utils.naming_limits import PathLimits
 
 
 def test_template_keeps_complete_title_beyond_old_limit():
@@ -55,6 +56,24 @@ def test_short_names_keep_existing_layout(tmp_path):
     assert stem == "2026-11-01_日常_7419999999999999999"
 
 
+def assert_maximal_title(directory, stem, title, suffixes):
+    date, retained, item_id = stem.split("_")
+    assert directory.name == stem
+    assert retained and title.startswith(retained)
+    parent = directory.parent
+    limits = PathLimits.for_directory(parent)
+    roots = (parent.absolute(), parent.resolve())
+
+    def fits(name):
+        return all(
+            limits.fits(root, {"folder": name, "file": name}, suffixes=suffixes) for root in roots
+        )
+
+    assert fits(stem)
+    if retained != title:
+        assert not fits(f"{date}_{title[: len(retained) + 1]}_{item_id}")
+
+
 @pytest.mark.parametrize(
     "title",
     ["a" * 150, "中" * 300, "😀" * 200, "e\u0301" * 200],
@@ -69,8 +88,7 @@ def test_planned_long_names_and_sidecars_can_be_written(tmp_path, title):
         path = directory / (stem + suffix)
         path.write_bytes(b"media")
         assert path.read_bytes() == b"media"
-    if title == "a" * 150:
-        assert title in stem
+    assert_maximal_title(directory, stem, title, suffixes)
 
 
 def test_windows_path_budget_counts_folder_filename_and_utf16(tmp_path, monkeypatch):
@@ -226,10 +244,9 @@ async def test_download_writes_long_titles_with_complete_id(tmp_path, monkeypatc
         assert video.stem.endswith("_7600000000000000000")
         assert video.parent.name.endswith("_7600000000000000000")
         assert video.with_name(video.stem + "_data.json").exists()
-        if title.startswith("a"):
-            assert title in video.name
-        else:
-            assert len(video.stem.encode("utf-8")) > 200
+        assert_maximal_title(
+            video.parent, video.stem, title, downloader._aweme_output_suffixes(aweme)
+        )
     finally:
         await api_client.close()
 
