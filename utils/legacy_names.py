@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 # 旧版 sanitize_filename 的默认 max_length。
@@ -64,17 +65,19 @@ class LegacyNameIndex:
     """按发布日期分组的旧版截断名，给磁盘增量判据兜底。"""
 
     def __init__(self) -> None:
-        self._by_date: Dict[str, List[str]] = {}
+        self._by_date: Dict[str, List[Tuple[str, Path]]] = {}
 
-    def add(self, stem: str) -> None:
-        for publish_date, name in legacy_name_keys(stem):
-            self._by_date.setdefault(publish_date, []).append(name)
+    def add(self, rel: Path) -> None:
+        for publish_date, name in legacy_name_keys(rel.stem):
+            self._by_date.setdefault(publish_date, []).append((name, rel))
 
-    def matches(self, publish_date: str, title: str, aweme_id: str) -> bool:
-        """同一天发布，且某个截断名正好是「标题 + 作品 ID」开头的一段。"""
+    def matching_paths(self, publish_date: str, title: str, aweme_id: str) -> List[Path]:
+        """只返回同日、截断名匹配「标题 + 作品 ID」前缀的候选文件。"""
         names = self._by_date.get(publish_date)
+        if not names or not aweme_id:
+            return []
         folded_title = fold_alnum(title)
-        if not names or not aweme_id or len(folded_title) < _MIN_TITLE_CHARS:
-            return False
+        if len(folded_title) < _MIN_TITLE_CHARS:
+            return []
         target = folded_title + aweme_id
-        return any(target.startswith(name) for name in names)
+        return [rel for name, rel in names if target.startswith(name)]

@@ -1,4 +1,4 @@
-"""每个抖音下载任务重新扫描当前保存目录，只认非空主媒体；下载清单在同一进程里增量读取。"""
+"""扫描抖音下载任务的保存目录，只认非空主媒体；下载清单在同一进程里增量读取。"""
 
 import json
 import os
@@ -9,7 +9,7 @@ import threading
 import time
 import unicodedata
 from pathlib import Path
-from typing import Dict, Iterator, Optional
+from typing import Dict, Iterator, Optional, Union
 
 from utils.legacy_names import LegacyNameIndex
 from utils.logger import setup_logger
@@ -192,7 +192,7 @@ def _read_manifest(root: Path, owners: Dict[Path, Optional[str]]) -> int:
     return 0
 
 
-def _nonempty_file(path: Path) -> bool:
+def is_nonempty_file(path: Union[Path, os.DirEntry]) -> bool:
     try:
         info = path.stat()
         return stat.S_ISREG(info.st_mode) and info.st_size > 0
@@ -200,19 +200,12 @@ def _nonempty_file(path: Path) -> bool:
         return False
 
 
-def _is_primary_entry(entry: os.DirEntry) -> bool:
-    if not _is_primary_name(entry.name):
-        return False
-    info = entry.stat()
-    return stat.S_ISREG(info.st_mode) and info.st_size > 0
-
-
 def _scan_entries(entries, pending):
     for entry in entries:
         try:
             if entry.is_dir(follow_symlinks=False):
                 pending.append(entry.path)
-            elif _is_primary_entry(entry):
+            elif _is_primary_name(entry.name) and is_nonempty_file(entry):
                 yield Path(entry.path)
         except OSError:
             continue
@@ -247,7 +240,7 @@ class LocalMediaIndex:
                 index._index_gallery(path)
             own_id = _own_id(rel.stem, rel.parent.name)
             if own_id:
-                index.ids.add(own_id)
+                index._record_id(own_id, rel)
             else:
                 owners[rel] = None
 
@@ -266,17 +259,21 @@ class LocalMediaIndex:
         )
         return index
 
+    def _record_id(self, aweme_id: str, rel: Path) -> None:
+        self.ids.add(aweme_id)
+
     def _add_owners(self, owners: Dict[Path, Optional[str]]) -> None:
         for rel, owner in owners.items():
             if owner:
-                self.ids.add(owner)
+                self._record_id(owner, rel)
                 continue
-            self.ids.update(_AWEME_ID.findall(rel.name))
+            for aweme_id in _AWEME_ID.findall(rel.name):
+                self._record_id(aweme_id, rel)
             # 仅认紧邻媒体的默认作品目录，不把作者目录或纯数字合集名当成作品。
             folder = _WORK_FOLDER.fullmatch(rel.parent.name)
             if folder and len(rel.parts) >= 3 and not _FULL_ID_SUFFIX.search(rel.stem):
-                self.ids.add(folder.group(1))
-            self.legacy_names.add(rel.stem)
+                self._record_id(folder.group(1), rel)
+            self.legacy_names.add(rel)
 
     def _index_gallery(self, path: Path) -> None:
         match = _GALLERY_SUFFIX.search(path.stem)
@@ -292,9 +289,9 @@ class LocalMediaIndex:
         directory = context["save_dir"]
         stem = context["file_stem"]
         if context["media_type"] == "video":
-            return _nonempty_file(directory / (stem + ".mp4"))
+            return is_nonempty_file(directory / (stem + ".mp4"))
         key = str(_path_key(directory / stem)).casefold()
         # 折叠后的名称只用于缩小候选，最终由目标卷自己的大小写规则决定。
         return any(
-            _nonempty_file(directory / (stem + end)) for end in self.gallery_endings.get(key, ())
+            is_nonempty_file(directory / (stem + end)) for end in self.gallery_endings.get(key, ())
         )

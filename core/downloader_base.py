@@ -16,7 +16,7 @@ from control import QueueManager, RateLimiter, RetryHandler
 from core import item_reasons
 from core.api_client import DouyinAPIClient
 from core.comments_collector import CommentsCollector, needs_backfill, read_comments_state
-from core.local_media import LocalMediaIndex
+from core.local_media import LocalMediaIndex, is_nonempty_file
 from core.metadata import (
     build_author_home_url,
     extract_author_sec_uid,
@@ -444,7 +444,15 @@ class BaseDownloader(ABC):
             return ""
         _, date = self._resolve_publish_time(aweme.get("create_time"))
         title = (aweme.get("desc") or "").strip() or "no_title"
-        if self._local_media.legacy_names.matches(date, title, str(aweme.get("aweme_id") or "")):
+        legacy = self._local_media.legacy_names.matching_paths(
+            date, title, str(aweme.get("aweme_id") or "")
+        )
+
+        def legacy_exists():
+            # 排队期间旧文件可能被移走，只核对命中的少数路径。
+            return any(is_nonempty_file(self.file_manager.base_path / rel) for rel in legacy)
+
+        if legacy and await asyncio.to_thread(legacy_exists):
             return item_reasons.SKIP_LOCAL_FILE_EXISTS
         template = self.config.get("filename_template") or DEFAULT_FILE_TEMPLATE
         if author_name is None or template == DEFAULT_FILE_TEMPLATE:
