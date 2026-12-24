@@ -1,8 +1,10 @@
-"""单条目下载器（音乐 / 直播 / 直播回放）的跳过 / 失败原因。
+"""单条目下载器（作品 / 音乐 / 直播 / 直播回放）的跳过 / 失败原因。
 
-这三类任务只有一个条目，原先失败时事件流里只有「失败 · 42」。这里钉住每个
+这些任务只有一个条目，原先失败时事件流里只有「失败 · 42」。这里钉住每个
 已知出口结算时带上的人话原因。
 """
+
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -10,9 +12,11 @@ from auth import CookieManager
 from config import ConfigLoader
 from control import QueueManager, RateLimiter, RetryHandler
 from core import item_reasons
+from core.api_client import DouyinAPIClient
 from core.live_downloader import LiveDownloader
 from core.live_replay_downloader import LiveReplayDownloader
 from core.music_downloader import MusicDownloader
+from core.video_downloader import VideoDownloader
 from storage import FileManager
 
 MUSIC_ID = "7600224486650121999"
@@ -69,6 +73,37 @@ def _build(tmp_path, downloader_type, api_client):
 
 async def _download_fails(*_args, **_kwargs):
     return False
+
+
+_RESTRICTED = {"aweme_detail": None, "filter_detail": {"filter_reason": "status_self_see"}}
+_EMPTY = {"aweme_detail": None, "filter_detail": {}}
+
+
+async def test_visibility_reason_survives_empty_retry_but_not_a_new_lookup(tmp_path, monkeypatch):
+    client = DouyinAPIClient({"msToken": "test"})
+    responses = AsyncMock(side_effect=[_RESTRICTED, _EMPTY, _EMPTY])
+    monkeypatch.setattr(client, "_request_json_gated", responses)
+    downloader, reporter = _build(tmp_path, VideoDownloader, client)
+
+    result = await downloader.download({"aweme_id": AWEME_ID})
+
+    assert result.failed == 1
+    reason = "该作品的可见范围受限，请用当前账号在抖音确认能否查看"
+    assert reporter.items == [("failed", AWEME_ID, reason)]
+    assert downloader.item_reason_summary() == {"failed": [{"reason": reason, "count": 1}]}
+    assert client.detail_failure_reason("other") == item_reasons.FAIL_DETAIL_UNAVAILABLE
+    assert await client.get_video_detail(AWEME_ID) is None
+    assert client.detail_failure_reason(AWEME_ID) == item_reasons.FAIL_DETAIL_UNAVAILABLE
+
+
+async def test_visibility_filter_does_not_override_successful_retry(monkeypatch):
+    client = DouyinAPIClient({"msToken": "test"})
+    detail = {"aweme_id": AWEME_ID}
+    responses = AsyncMock(side_effect=[_RESTRICTED, {"aweme_detail": detail}])
+    monkeypatch.setattr(client, "_request_json_gated", responses)
+
+    assert await client.get_video_detail(AWEME_ID) == detail
+    assert client.detail_failure_reason(AWEME_ID) == item_reasons.FAIL_DETAIL_UNAVAILABLE
 
 
 # ---------------------------------------------------------------------------

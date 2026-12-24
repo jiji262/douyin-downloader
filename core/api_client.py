@@ -416,6 +416,7 @@ class DouyinAPIClient:
         self._story_detail_failures: set[str] = set()
         # 详情请求带了 websign 仍被拒的作品 ID,同样只用于给出准确的失败原因。
         self._signature_rejected_details: set[str] = set()
+        self._visibility_restricted_details: set[str] = set()
         # 直连时带了 websign 的请求仍被 Argus 拒绝（且不是缺 UIFID）、没能换参数恢复：
         # 抖音不再接受这套签名。只记事实，要不要提示、怎么提示由调用方决定。
         self.websign_rejected = False
@@ -1012,16 +1013,13 @@ class DouyinAPIClient:
         # 失败分类只反映这一次查询：同一作品再查时不能沿用上一次的结论。
         self._story_detail_failures.discard(str(aweme_id))
         self._signature_rejected_details.discard(str(aweme_id))
+        self._visibility_restricted_details.discard(str(aweme_id))
+        visibility_restricted = False
         signature_rejected = False
         answered = False
         for aid in self._DETAIL_AID_CANDIDATES:
             params = await self._default_query()
-            params.update(
-                {
-                    "aweme_id": aweme_id,
-                    "aid": aid,
-                }
-            )
+            params.update(aweme_id=aweme_id, aid=aid)
 
             data = await self._request_json_gated(
                 "/aweme/v1/web/aweme/detail/",
@@ -1038,25 +1036,20 @@ class DouyinAPIClient:
             if detail:
                 return detail
 
-            # API returned data but aweme_detail is null — check if content was
-            # filtered (e.g. filter_reason="images_base" for note/gallery).
             filter_reason = _detail_filter_reason(data)
+            if not filter_reason:
+                break
+            # 第二次可能只返回空详情。保留明确的限制原因，重试成功则无需报错。
+            if filter_reason == "status_self_see":
+                visibility_restricted = True
             if filter_reason == douyin_mobile.STORY_FILTER_REASON:
                 # 日常作品:网页端换 aid 也只回空 filter_reason,直接走 App 接口。
                 return await self._fetch_story_detail(aweme_id)
-            if filter_reason:
-                logger.info(
-                    "Aweme %s filtered with aid=%s (reason=%s), retrying",
-                    aweme_id,
-                    aid,
-                    filter_reason,
-                )
-                continue
+            logger.info("Aweme %s filtered with aid=%s (reason=%s)", aweme_id, aid, filter_reason)
 
-            # aweme_detail is null without a filter reason — no retry needed
-            break
-
-        if signature_rejected and not answered:
+        if visibility_restricted:
+            self._visibility_restricted_details.add(str(aweme_id))
+        elif signature_rejected and not answered:
             # 另一个 aid 正常应答（哪怕详情为空）说明签名还能用，失败另有原因。
             self._signature_rejected_details.add(str(aweme_id))
             self.websign_rejected = True
@@ -1083,6 +1076,8 @@ class DouyinAPIClient:
             return item_reasons.FAIL_STORY_DETAIL_UNAVAILABLE
         if self.detail_signature_rejected(aweme_id):
             return item_reasons.FAIL_SIGNATURE_REJECTED
+        if str(aweme_id) in self._visibility_restricted_details:
+            return item_reasons.FAIL_VISIBILITY_RESTRICTED
         return item_reasons.FAIL_DETAIL_UNAVAILABLE
 
     async def get_user_post(
