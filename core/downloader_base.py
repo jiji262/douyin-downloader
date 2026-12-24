@@ -22,7 +22,7 @@ from core.metadata import (
     extract_author_sec_uid,
     extract_video_cover_urls,
 )
-from core.output_naming import plan_output_paths
+from core.output_naming import plan_output_paths, work_stem
 from core.saved_video import VideoChoice, inspect_saved_video, probe_total
 from core.transcript_manager import TranscriptManager
 from storage import Database, FileManager, MetadataHandler
@@ -444,25 +444,31 @@ class BaseDownloader(ABC):
             return ""
         _, date = self._resolve_publish_time(aweme.get("create_time"))
         title = (aweme.get("desc") or "").strip() or "no_title"
-        legacy = self._local_media.legacy_names.matching_paths(
-            date, title, str(aweme.get("aweme_id") or "")
-        )
+        aweme_id = str(aweme.get("aweme_id") or "")
+        targets = self._local_media.targets
+        legacy = self._local_media.legacy_names.matching_paths(date, title, aweme_id)
 
-        def legacy_exists():
+        def existing_legacy():
             # 排队期间旧文件可能被移走，只核对命中的少数路径。
-            return any(is_nonempty_file(self.file_manager.base_path / rel) for rel in legacy)
+            paths = (self.file_manager.base_path / rel for rel in legacy)
+            return next((path for path in paths if is_nonempty_file(path)), None)
 
-        if legacy and await asyncio.to_thread(legacy_exists):
-            return item_reasons.SKIP_LOCAL_FILE_EXISTS
+        if legacy:
+            path = await asyncio.to_thread(existing_legacy)
+            if path and targets.claim_existing(path.parent / work_stem(path), aweme_id):
+                return item_reasons.SKIP_LOCAL_FILE_EXISTS
         template = self.config.get("filename_template") or DEFAULT_FILE_TEMPLATE
         if author_name is None or template == DEFAULT_FILE_TEMPLATE:
             return ""
 
-        def target_exists():
+        def existing_target():
             context = self._build_aweme_file_context(aweme, author_name, create=False, **location)
-            return context and self._local_media.has_target(context)
+            if context and targets.existing(context, is_nonempty_file):
+                return context["save_dir"] / context["file_stem"]
+            return None
 
-        if await asyncio.to_thread(target_exists):
+        path = await asyncio.to_thread(existing_target)
+        if path and targets.claim_existing(path, aweme_id):
             return item_reasons.SKIP_TARGET_EXISTS
         return ""
 
@@ -620,6 +626,7 @@ class BaseDownloader(ABC):
             create=create,
             with_transcript=metadata["media_type"] == "video" and self.config.get("video", True),
             suffixes=self._aweme_output_suffixes(aweme_data),
+            targets=self._local_media.targets if self._local_media else None,
         )
         return {**metadata, "file_stem": file_stem, "save_dir": save_dir}
 
@@ -773,6 +780,22 @@ class BaseDownloader(ABC):
         if file_context is None:
             return False
 
+        targets = self._local_media.targets
+        async with targets.writing(file_context):
+            saved = await self._save_aweme_assets(
+                aweme_data,
+                author_name,
+                file_context,
+                db_batch=db_batch,
+                author_sec_uid=author_sec_uid,
+            )
+            if saved:
+                targets.remember(file_context)
+            return saved
+
+    async def _save_aweme_assets(
+        self, aweme_data, author_name, file_context, *, db_batch, author_sec_uid
+    ) -> bool:
         aweme_id = file_context["aweme_id"]
         desc = file_context["desc"]
         publish_ts = file_context["publish_ts"]

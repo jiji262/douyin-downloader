@@ -11,6 +11,7 @@ import unicodedata
 from pathlib import Path
 from typing import Dict, Iterator, Optional, Union
 
+from core.output_naming import OutputTargets, is_companion, work_stem
 from utils.legacy_names import LegacyNameIndex
 from utils.logger import setup_logger
 
@@ -19,7 +20,6 @@ logger = setup_logger("LocalMedia")
 _AWEME_ID = re.compile(r"(?<!\d)(\d{15,20})(?!\d)")
 _FULL_ID_SUFFIX = re.compile(r"(?<!\d)(\d{19})(?:_(?:live_)?\d+)?$")
 _WORK_FOLDER = re.compile(r"\d{4}-\d{2}-\d{2}_.+_(\d{19})$")
-_GALLERY_SUFFIX = re.compile(r"_(live_)?[1-9]\d*$")
 _IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif"}
 _AUDIO = {".mp3", ".m4a"}
 _MEDIA = _IMAGES | _AUDIO | {".mp4", ".mov"}
@@ -83,16 +83,19 @@ def _is_primary_name(name: str) -> bool:
 
 
 def _claimable_keys(raw_paths) -> Iterator[str]:
-    """清单路径里扫描时可能要靠清单认领的那些：主媒体，且文件名和目录没给出同一个 ID。"""
+    """清单也保留附件归属，用于避让同名作品，不作为主媒体已下载的依据。"""
     for raw in raw_paths:
         if not isinstance(raw, str):
             continue
         text = _posix_text(raw)
         parent, _, name = text.rpartition("/")
-        if not _is_primary_name(name):
+        companion = is_companion(name)
+        if not companion and not _is_primary_name(name):
             continue
         # Windows 按小写比较路径而 live_ 区分大小写：按全大写判断，盘上改了大小写的仍可认领。
         stem = _stem(name).upper() if os.name == "nt" else _stem(name)
+        if companion:
+            stem = stem.rsplit("_", 1)[0]
         if not _own_id(stem, parent.rpartition("/")[2]):
             yield _fold_case(text)
 
@@ -200,23 +203,25 @@ def is_nonempty_file(path: Union[Path, os.DirEntry]) -> bool:
         return False
 
 
-def _scan_entries(entries, pending):
+def _scan_entries(entries, pending, include_companions):
     for entry in entries:
         try:
             if entry.is_dir(follow_symlinks=False):
                 pending.append(entry.path)
-            elif _is_primary_name(entry.name) and is_nonempty_file(entry):
+            elif (
+                _is_primary_name(entry.name) or (include_companions and is_companion(entry.name))
+            ) and is_nonempty_file(entry):
                 yield Path(entry.path)
         except OSError:
             continue
 
 
-def _primary_files(root: Path) -> Iterator[Path]:
+def _primary_files(root: Path, *, include_companions=False) -> Iterator[Path]:
     pending = [os.fspath(root)]
     while pending:
         try:
             with os.scandir(pending.pop()) as entries:
-                yield from _scan_entries(entries, pending)
+                yield from _scan_entries(entries, pending, include_companions)
         except OSError:
             continue
 
@@ -225,29 +230,34 @@ class LocalMediaIndex:
     def __init__(self):
         self.ids = set()
         self.legacy_names = LegacyNameIndex()
-        self.gallery_endings = {}
+        self.targets = OutputTargets()
 
     @classmethod
     def scan(cls, root: Path, *, index_targets: bool):
         started = time.perf_counter()
         media_files = 0
         index = cls()
+        if index_targets:
+            index.targets.track(root)
         owners = {}
-        for path in _primary_files(root):
-            media_files += 1
+        for path in _primary_files(root, include_companions=index_targets):
             rel = _path_key(path.relative_to(root))
-            if index_targets:
-                index._index_gallery(path)
+            if index_targets and is_companion(path.name):
+                owners[rel] = None
+                continue
+            media_files += 1
             own_id = _own_id(rel.stem, rel.parent.name)
             if own_id:
                 index._record_id(own_id, rel)
+                if index_targets:
+                    index._index_target(path, own_id)
             else:
                 owners[rel] = None
 
         manifest_started = time.perf_counter()
         manifest_bytes = _read_manifest(root, owners) if owners else 0
         manifest_ms = (time.perf_counter() - manifest_started) * 1000
-        index._add_owners(owners)
+        index._add_owners(owners, root if index_targets else None)
         logger.info(
             "local_media_scan elapsed_ms=%d media_files=%d unidentified=%d "
             "manifest_ms=%d manifest_read_bytes=%d",
@@ -262,8 +272,12 @@ class LocalMediaIndex:
     def _record_id(self, aweme_id: str, rel: Path) -> None:
         self.ids.add(aweme_id)
 
-    def _add_owners(self, owners: Dict[Path, Optional[str]]) -> None:
+    def _add_owners(self, owners: Dict[Path, Optional[str]], root) -> None:
         for rel, owner in owners.items():
+            if root is not None:
+                self._index_target(root / rel, owner)
+                if is_companion(rel.name):
+                    continue
             if owner:
                 self._record_id(owner, rel)
                 continue
@@ -275,23 +289,9 @@ class LocalMediaIndex:
                 self._record_id(folder.group(1), rel)
             self.legacy_names.add(rel)
 
-    def _index_gallery(self, path: Path) -> None:
-        match = _GALLERY_SUFFIX.search(path.stem)
-        if not match:
-            return
-        allowed = {".mp4", ".mov"} if match.group(1) else _IMAGES
-        if path.suffix.lower() in allowed:
-            stem = path.stem[: match.start()]
-            key = str(_path_key(path.parent / stem)).casefold()
-            self.gallery_endings.setdefault(key, set()).add(path.name[len(stem) :])
-
-    def has_target(self, context) -> bool:
-        directory = context["save_dir"]
-        stem = context["file_stem"]
-        if context["media_type"] == "video":
-            return is_nonempty_file(directory / (stem + ".mp4"))
-        key = str(_path_key(directory / stem)).casefold()
-        # 折叠后的名称只用于缩小候选，最终由目标卷自己的大小写规则决定。
-        return any(
-            is_nonempty_file(directory / (stem + end)) for end in self.gallery_endings.get(key, ())
-        )
+    def _index_target(self, path: Path, owner: Optional[str]) -> None:
+        stem = work_stem(path)
+        if not owner:
+            suffix = _FULL_ID_SUFFIX.search(stem)
+            owner = suffix.group(1) if suffix else None
+        self.targets.add(path, stem, owner)
