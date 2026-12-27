@@ -10,7 +10,6 @@
 
 ## Global Constraints
 
-- Git identity for commits (both repos): `jiji262 <168751+jiji262@users.noreply.github.com>` via repo-local `git config` (do NOT touch global identity).
 - No `Co-Authored-By` / "Generated with Claude" trailers in commit messages.
 - Detection predicate stays narrow: `status_code == 2483` OR `status_msg` contains `请先登录`.
 - Retry at most once; never loop. Non-interactive environments (`--serve`, no TTY) must NOT auto-launch a browser.
@@ -719,12 +718,10 @@ diff ~/codes/douyin/douyin-downloader/tools/cookie_fetcher.py ~/codes/douyin/dou
 ```
 Expected: three `IDENTICAL` lines.
 
-- [ ] **Step 7: Commit (in desktop repo, with repo-local jiji262 identity)**
+- [ ] **Step 7: Commit (in desktop repo)**
 
 ```bash
 cd ~/codes/douyin/douyin-downloader-desktop
-git config user.name jiji262
-git config user.email 168751+jiji262@users.noreply.github.com
 git add core/api_client.py core/__init__.py tools/cookie_fetcher.py tests/test_api_client_login_required.py
 git commit -m "feat(core): raise LoginRequiredError on Douyin 2483; caught by job runner
 
